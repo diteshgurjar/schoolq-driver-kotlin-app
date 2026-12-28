@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,6 +31,7 @@ import com.educore.core.notifications.NotificationChannels
 import com.educore.driver.ui.DriverLoginScreen
 import com.educore.driver.ui.DriverRootScreen
 import com.educore.driver.ui.DriverViewModel
+import com.educore.driver.ui.LoginMode
 import com.educore.ui.theme.BrandFlavor
 import com.educore.ui.theme.EduCoreTheme
 
@@ -42,7 +45,7 @@ class MainActivity : ComponentActivity() {
             val gps by vm.gpsTelemetry.collectAsStateWithLifecycle()
 
             LaunchedEffect(state.darkTheme, state.session.isAuthenticated) {
-                val isDarkBar = state.darkTheme || !state.session.isAuthenticated
+                val isDarkBar = state.session.isAuthenticated && state.darkTheme
                 enableEdgeToEdge(
                     statusBarStyle = if (isDarkBar) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -105,16 +108,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Back button behavior: dismiss open overlays first, or move app cleanly to background
-            // while keeping Foreground GPS Service running uninterrupted during active trips.
-            BackHandler(enabled = state.session.isAuthenticated) {
+            var lastBackPressMs by remember { mutableLongStateOf(0L) }
+
+            BackHandler(enabled = true) {
+                if (!state.session.isAuthenticated) {
+                    when {
+                        state.forgotPassword.isOpen -> vm.closeForgotPassword()
+                        state.otpLogin.step == 2 -> vm.backToOtpPhoneStep()
+                        state.loginMode == LoginMode.PASSWORD -> vm.setLoginMode(LoginMode.WHATSAPP_OTP)
+                        else -> {
+                            val now = System.currentTimeMillis()
+                            if (now - lastBackPressMs < 2000L) finish()
+                            else {
+                                lastBackPressMs = now
+                                Toast.makeText(this@MainActivity, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    return@BackHandler
+                }
                 when {
-                    state.locationEditor.isOpen -> vm.closeLocationEditor()
-                    state.showAssignSheet -> vm.closeAssignStudentSheet()
                     state.showEndTripDialog -> vm.dismissEndTripConfirmation()
                     state.showLogoutBlockedDialog -> vm.dismissLogoutBlockedDialog()
+                    vm.handleBackPress() -> Unit
                     state.dashboard.bus.tripActive || gps.isTracking -> moveTaskToBack(true)
-                    else -> finish()
+                    else -> {
+                        val now = System.currentTimeMillis()
+                        if (now - lastBackPressMs < 2000L) finish()
+                        else {
+                            lastBackPressMs = now
+                            Toast.makeText(this@MainActivity, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             }
 
@@ -122,23 +147,14 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     if (!state.session.isAuthenticated) {
                         DriverLoginScreen(
-                            defaultServerUrl = state.session.serverUrl,
-                            isLoading = state.isLoading,
-                            errorMessage = state.errorMessage,
-                            actionMessage = state.actionMessage,
-                            onLogin = vm::login,
-                            onDemoPreview = vm::enterDemoMode,
-                            onRequestOtp = vm::requestForgotOtp,
-                            onResetPasswordWithOtp = vm::resetPasswordWithOtp,
-                            onClearMessages = vm::clearBanners
+                            uiState = state,
+                            vm = vm
                         )
                     } else {
                         DriverRootScreen(
-                            state = state,
-                            gps = gps,
-                            hasFineLocation = fineGranted,
-                            hasBackgroundLocation = backgroundGranted,
-                            onRequestPermissions = {
+                            fineLocationGranted = fineGranted,
+                            backgroundLocationGranted = backgroundGranted,
+                            onRequestLocationPermissions = {
                                 val perms = buildList {
                                     add(Manifest.permission.ACCESS_FINE_LOCATION)
                                     add(Manifest.permission.ACCESS_COARSE_LOCATION)

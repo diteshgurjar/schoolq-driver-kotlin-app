@@ -93,7 +93,7 @@ object GpsAdaptivePolicy {
     }
 }
 
-class GpsOfflineStore(context: Context) : SQLiteOpenHelper(context, "driver_gps_queue.db", null, 2) {
+class GpsOfflineStore(context: Context) : SQLiteOpenHelper(context, "driver_gps_queue.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -112,12 +112,38 @@ class GpsOfflineStore(context: Context) : SQLiteOpenHelper(context, "driver_gps_
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS offline_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action_endpoint TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             runCatching {
                 db.execSQL("ALTER TABLE gps_queue ADD COLUMN battery_percent INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+        if (oldVersion < 3) {
+            runCatching {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS offline_actions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        action_endpoint TEXT NOT NULL,
+                        payload_json TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        created_at_ms INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
             }
         }
     }
@@ -191,6 +217,50 @@ class GpsOfflineStore(context: Context) : SQLiteOpenHelper(context, "driver_gps_
     @Synchronized
     fun clearAll() {
         writableDatabase.delete("gps_queue", null, null)
+        writableDatabase.delete("offline_actions", null, null)
+    }
+
+    @Synchronized
+    fun enqueueAction(endpoint: String, payloadJson: String, description: String) {
+        val values = ContentValues().apply {
+            put("action_endpoint", endpoint)
+            put("payload_json", payloadJson)
+            put("description", description)
+            put("created_at_ms", System.currentTimeMillis())
+        }
+        writableDatabase.insert("offline_actions", null, values)
+    }
+
+    @Synchronized
+    fun peekActions(limit: Int = 50): List<com.educore.driver.data.OfflinePendingAction> {
+        val list = mutableListOf<com.educore.driver.data.OfflinePendingAction>()
+        readableDatabase.rawQuery(
+            "SELECT id, action_endpoint, payload_json, description, created_at_ms FROM offline_actions ORDER BY id ASC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                list += com.educore.driver.data.OfflinePendingAction(
+                    id = c.getLong(0),
+                    actionEndpoint = c.getString(1),
+                    payloadJson = c.getString(2),
+                    description = c.getString(3),
+                    createdAtMs = c.getLong(4)
+                )
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun deleteAction(id: Long) {
+        writableDatabase.delete("offline_actions", "id = ?", arrayOf(id.toString()))
+    }
+
+    @Synchronized
+    fun pendingActionCount(): Int {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM offline_actions", null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
     }
 
     private companion object {

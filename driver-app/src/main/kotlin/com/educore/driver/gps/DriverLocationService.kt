@@ -63,6 +63,7 @@ data class GpsTelemetryState(
     val lastLat: Double? = null,
     val lastLng: Double? = null,
     val lastSpeedKmh: Double = 0.0,
+    val lastHeadingDeg: Double = 0.0,
     val lastAccuracyMeters: Double = 0.0,
     val lastUploadedAt: String = "Not started",
     val pendingOfflineCount: Int = 0,
@@ -157,6 +158,7 @@ class DriverLocationService : Service() {
                 lastLat = location.latitude,
                 lastLng = location.longitude,
                 lastSpeedKmh = speedKmh,
+                lastHeadingDeg = heading,
                 lastAccuracyMeters = accuracy,
                 batteryMode = mode,
                 pendingOfflineCount = offlineStore.pendingCount()

@@ -1,8 +1,9 @@
 package com.educore.driver.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,33 +18,42 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.DirectionsBus
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.GpsFixed
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Whatsapp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,397 +65,897 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.educore.ui.components.ErrorStateBanner
+import androidx.compose.ui.unit.sp
 import com.educore.ui.theme.EduColors
-import com.educore.ui.theme.Spacing
 
 @Composable
 fun DriverLoginScreen(
-    defaultServerUrl: String,
-    isLoading: Boolean,
-    errorMessage: String?,
-    actionMessage: String?,
-    onLogin: (serverUrl: String, identifier: String, password: String) -> Unit,
-    onDemoPreview: () -> Unit,
-    onRequestOtp: (serverUrl: String, identifier: String) -> Unit,
-    onResetPasswordWithOtp: (
-        serverUrl: String,
-        identifier: String,
-        otp: String,
-        newPassword: String,
-        confirmPassword: String,
-        onSuccess: () -> Unit
-    ) -> Unit,
-    onClearMessages: () -> Unit
+    uiState: DriverUiState,
+    vm: DriverViewModel
 ) {
-    var serverUrl by remember(defaultServerUrl) {
-        mutableStateOf(defaultServerUrl.ifBlank { DriverViewModel.DEFAULT_SERVER_URL })
+    var identifier by remember(uiState.rememberedIdentifier) {
+        mutableStateOf(uiState.rememberedIdentifier)
     }
-    var showServerEditor by remember { mutableStateOf(false) }
-    var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var showForgotDialog by remember { mutableStateOf(false) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var otpInput by remember { mutableStateOf("") }
+    var showSupportDialog by remember { mutableStateOf(false) }
 
-    val heroBg = Brush.verticalGradient(
-        colors = listOf(Color(0xFF0F172A), Color(0xFF1E293B))
-    )
+    val focusManager = LocalFocusManager.current
+    val passwordFocus = remember { FocusRequester() }
+
+    val navy = EduColors.DriverNavy
+    val royalBlue = EduColors.DriverRoyalBlue
+    val waGreen = EduColors.WhatsAppGreen
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .imePadding()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFEFF5FF),
+                        Color(0xFFF8FAFE),
+                        Color.White
+                    )
+                )
+            )
+            .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
     ) {
+        // Subtle decorative top-left wave accent matching Student App login aesthetic
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                color = Color(0xFFDBEAFE).copy(alpha = 0.45f),
+                radius = size.width * 0.42f,
+                center = Offset(size.width * 0.08f, size.height * 0.05f)
+            )
+            drawCircle(
+                color = Color(0xFFE0ECFF).copy(alpha = 0.35f),
+                radius = size.width * 0.25f,
+                center = Offset(size.width * 0.94f, size.height * 0.14f)
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // High-Contrast Fleet Cockpit Header
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(heroBg)
-                    .statusBarsPadding()
-                    .padding(horizontal = Spacing.lg, vertical = 28.dp)
+            // Top Bar (Back arrow when on OTP Step 2 or Password mode + Demo shortcut chip)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                if (uiState.loginMode == LoginMode.PASSWORD || uiState.otpLogin.step == 2) {
+                    IconButton(
+                        onClick = {
+                            if (uiState.otpLogin.step == 2) vm.backToOtpPhoneStep()
+                            else vm.setLoginMode(LoginMode.WHATSAPP_OTP)
+                        },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.9f))
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(EduColors.DriverAmber),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = navy,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.size(38.dp))
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.White.copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, Color(0xFFDCE6F7)),
+                    modifier = Modifier.clickable { vm.enterDemoMode() }
+                ) {
+                    Text(
+                        text = "Driver Portal",
+                        color = royalBlue,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            // Center Branding & Auth Card
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // School Crest / Logo
+                Surface(
+                    modifier = Modifier.size(72.dp),
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(2.dp, Color(0xFFBFDBFE))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (uiState.branding.logoUrl.isNotBlank()) {
+                            RemoteAvatar(
+                                url = uiState.branding.logoUrl,
+                                fallbackText = uiState.branding.schoolName,
+                                size = 66.dp,
+                                containerColor = Color.White,
+                                contentColor = navy
+                            )
+                        } else {
                             Icon(
-                                imageVector = Icons.Outlined.DirectionsBus,
-                                contentDescription = "Bus Driver Portal",
-                                tint = Color.White,
-                                modifier = Modifier.size(30.dp)
+                                Icons.Outlined.School,
+                                contentDescription = "School Logo",
+                                tint = navy,
+                                modifier = Modifier.size(38.dp)
                             )
                         }
-                        Column {
-                            Surface(
-                                color = EduColors.DriverAmber.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = "SCHOOLQ FLEET SAFETY",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFDBA74),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Text(
+                    text = uiState.branding.schoolName.ifBlank { "Gurjar Public School" },
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = navy,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    HorizontalDivider(
+                        modifier = Modifier.width(24.dp),
+                        thickness = 1.5.dp,
+                        color = royalBlue.copy(alpha = 0.65f)
+                    )
+                    Text(
+                        text = uiState.branding.subtitle.ifBlank { "Alwar" },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = royalBlue,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.width(24.dp),
+                        thickness = 1.5.dp,
+                        color = royalBlue.copy(alpha = 0.65f)
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                if (uiState.loginMode == LoginMode.WHATSAPP_OTP) {
+                    // Heading
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Login with ",
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = navy
+                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "Driver Safety Cockpit",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                                text = "WhatsApp OTP",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = waGreen
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .height(2.5.dp)
+                                    .background(waGreen, RoundedCornerShape(99.dp))
                             )
                         }
                     }
 
+                    Spacer(Modifier.height(14.dp))
+
+                    // Main Auth Card
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                        border = BorderStroke(1.dp, Color(0xFFE5ECF6))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            val activeError = uiState.otpLogin.error ?: uiState.errorMessage
+                            if (!activeError.isNullOrBlank()) {
+                                LoginFeedbackBanner(text = activeError, isError = true)
+                                Spacer(Modifier.height(10.dp))
+                            } else if (!uiState.otpLogin.info.isNullOrBlank() || !uiState.actionMessage.isNullOrBlank()) {
+                                LoginFeedbackBanner(
+                                    text = uiState.otpLogin.info ?: uiState.actionMessage.orEmpty(),
+                                    isError = false
+                                )
+                                Spacer(Modifier.height(10.dp))
+                            }
+
+                            if (uiState.otpLogin.step == 1) {
+                                // +91 WhatsApp Mobile Input
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, Color(0xFFD5DFEE)),
+                                        modifier = Modifier.height(54.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("IN", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEA580C))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("+91", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = navy)
+                                        }
+                                    }
+
+                                    Spacer(Modifier.width(8.dp))
+
+                                    OutlinedTextField(
+                                        value = uiState.otpLogin.identifier,
+                                        onValueChange = { vm.updateOtpMobile(it) },
+                                        modifier = Modifier.weight(1f),
+                                        placeholder = {
+                                            Text("Enter WhatsApp number", fontSize = 13.5.sp, color = Color(0xFF94A3B8))
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Phone,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = {
+                                                focusManager.clearFocus()
+                                                vm.sendWhatsAppLoginOtp("whatsapp")
+                                            }
+                                        ),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = waGreen,
+                                            unfocusedBorderColor = Color(0xFFD5DFEE),
+                                            focusedContainerColor = Color.White,
+                                            unfocusedContainerColor = Color.White
+                                        )
+                                    )
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFECFDF5)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.VerifiedUser,
+                                            contentDescription = null,
+                                            tint = waGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Make sure your number is linked with school record",
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFF065F46),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+
+                                Button(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        vm.sendWhatsAppLoginOtp("whatsapp")
+                                    },
+                                    enabled = !uiState.otpLogin.isSending,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = waGreen)
+                                ) {
+                                    if (uiState.otpLogin.isSending) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Rounded.Whatsapp, contentDescription = null, modifier = Modifier.size(19.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Send OTP on WhatsApp", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    }
+                                }
+
+                                if (uiState.otpLogin.emailFallbackAvailable) {
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { vm.sendWhatsAppLoginOtp("email") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (uiState.otpLogin.maskedEmail.isNotBlank()) {
+                                                "Send OTP on Email (${uiState.otpLogin.maskedEmail})"
+                                            } else "Try Registered Email OTP",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            } else {
+                                // Step 2: Verify 6-digit OTP
+                                Text(
+                                    text = "Enter 6-digit OTP sent to ${uiState.otpLogin.maskedTarget.ifBlank { uiState.otpLogin.identifier }}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = navy
+                                )
+                                Spacer(Modifier.height(8.dp))
+
+                                OutlinedTextField(
+                                    value = otpInput,
+                                    onValueChange = { otpInput = it.filter { c -> c.isDigit() }.take(6) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("6-Digit OTP") },
+                                    leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = waGreen) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.NumberPassword,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            focusManager.clearFocus()
+                                            vm.verifyWhatsAppLoginOtp(otpInput)
+                                        }
+                                    )
+                                )
+
+                                Spacer(Modifier.height(8.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(onClick = { vm.backToOtpPhoneStep() }) {
+                                        Text("Change Number", fontSize = 12.sp)
+                                    }
+                                    TextButton(
+                                        onClick = { vm.sendWhatsAppLoginOtp(uiState.otpLogin.channel) },
+                                        enabled = uiState.otpLogin.cooldownSeconds == 0 && !uiState.otpLogin.isSending
+                                    ) {
+                                        Text(
+                                            text = if (uiState.otpLogin.cooldownSeconds > 0) {
+                                                "Resend in ${uiState.otpLogin.cooldownSeconds}s"
+                                            } else "Resend OTP",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (uiState.otpLogin.cooldownSeconds == 0) royalBlue else Color(0xFF94A3B8)
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+
+                                Button(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        vm.verifyWhatsAppLoginOtp(otpInput)
+                                    },
+                                    enabled = !uiState.otpLogin.isVerifying,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = waGreen)
+                                ) {
+                                    if (uiState.otpLogin.isVerifying) {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                    } else {
+                                        Text("Verify & Open Dashboard", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    OrDividerRow()
+
+                    Spacer(Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = { vm.setLoginMode(LoginMode.PASSWORD) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0xFFD5DFEE)),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = navy)
+                    ) {
+                        Icon(Icons.Outlined.Person, contentDescription = null, tint = royalBlue, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Login with ID & Password", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color(0xFF64748B))
+                    }
+                } else {
+                    // ID & Password Mode (clean single-page fit)
+                    Text("Welcome Back!", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = navy)
                     Text(
-                        text = "Sign in with your assigned Driver ID or registered mobile number to manage live bus trips, route stops, and student safety.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFCBD5E1)
+                        text = "Sign in to start your school bus route",
+                        fontSize = 12.5.sp,
+                        color = royalBlue,
+                        fontWeight = FontWeight.Medium
                     )
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Spacer(Modifier.height(12.dp))
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                        border = BorderStroke(1.dp, Color(0xFFE5ECF6))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            if (!uiState.errorMessage.isNullOrBlank()) {
+                                LoginFeedbackBanner(text = uiState.errorMessage, isError = true)
+                                Spacer(Modifier.height(8.dp))
+                            } else if (!uiState.actionMessage.isNullOrBlank()) {
+                                LoginFeedbackBanner(text = uiState.actionMessage, isError = false)
+                                Spacer(Modifier.height(8.dp))
+                            }
+
+                            OutlinedTextField(
+                                value = identifier,
+                                onValueChange = { identifier = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("Driver ID / Mobile Number", fontSize = 13.5.sp) },
+                                leadingIcon = {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFEFF6FF),
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Outlined.Badge, contentDescription = null, tint = royalBlue, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Text,
+                                    imeAction = ImeAction.Next
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { passwordFocus.requestFocus() }
+                                )
+                            )
+
+                            Spacer(Modifier.height(10.dp))
+
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(passwordFocus),
+                                placeholder = { Text("Password", fontSize = 13.5.sp) },
+                                leadingIcon = {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFEFF6FF),
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Outlined.Lock, contentDescription = null, tint = royalBlue, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                            tint = Color(0xFF64748B)
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        vm.login(identifier, password)
+                                    }
+                                )
+                            )
+
+                            Spacer(Modifier.height(6.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { vm.setRememberMe(!uiState.rememberMe) }
+                                ) {
+                                    Checkbox(
+                                        checked = uiState.rememberMe,
+                                        onCheckedChange = { vm.setRememberMe(it) },
+                                        colors = CheckboxDefaults.colors(checkedColor = royalBlue)
+                                    )
+                                    Text("Remember Me", fontSize = 12.5.sp, color = navy, fontWeight = FontWeight.Medium)
+                                }
+
+                                Text(
+                                    text = "Forgot Password?",
+                                    fontSize = 12.5.sp,
+                                    color = royalBlue,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clickable { vm.openForgotPassword(identifier) }
+                                        .padding(vertical = 6.dp, horizontal = 4.dp)
+                                )
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            Button(
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    vm.login(identifier, password)
+                                },
+                                enabled = !uiState.isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = royalBlue)
+                            ) {
+                                if (uiState.isLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                } else {
+                                    Text("Login", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    OrDividerRow()
+                    Spacer(Modifier.height(10.dp))
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { vm.setLoginMode(LoginMode.WHATSAPP_OTP) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, Color(0xFFDCE6F7))
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Outlined.GpsFixed, contentDescription = null, tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp))
-                            Text("Battery-Smart GPS", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE2E8F0))
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(16.dp))
-                            Text("School Isolated", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE2E8F0))
+                            Icon(Icons.Rounded.Whatsapp, contentDescription = null, tint = waGreen, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Login with WhatsApp OTP", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = navy)
+                                Text("Get instant verification code on WhatsApp", fontSize = 11.sp, color = Color(0xFF64748B))
+                            }
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color(0xFF64748B))
                         }
                     }
                 }
             }
 
-            // Sign-In Form Card
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.md)
-                    .padding(top = Spacing.md, bottom = Spacing.lg),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                shadowElevation = 2.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+            // Footer Support + Security badge
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { showSupportDialog = true }
                 ) {
+                    Icon(Icons.Outlined.SupportAgent, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Need help? ", fontSize = 12.sp, color = Color(0xFF64748B))
+                    Text("Support", fontSize = 12.sp, color = royalBlue, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Shield, contentDescription = null, tint = royalBlue, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Driver Sign In",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
+                        "Secure Driver Login · Encrypted Session",
+                        fontSize = 11.sp,
+                        color = Color(0xFF64748B)
                     )
-
-                    if (!errorMessage.isNullOrBlank()) {
-                        ErrorStateBanner(errorMessage)
-                    }
-                    if (!actionMessage.isNullOrBlank()) {
-                        Surface(
-                            color = EduColors.Success.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, EduColors.Success.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = EduColors.Success, modifier = Modifier.size(18.dp))
-                                Text(actionMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = identifier,
-                        onValueChange = {
-                            identifier = it
-                            if (!errorMessage.isNullOrBlank() || !actionMessage.isNullOrBlank()) onClearMessages()
-                        },
-                        label = { Text("Driver ID / Mobile / Username") },
-                        placeholder = { Text("e.g. DRV-007 or 98XXXXXXXX") },
-                        leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            if (!errorMessage.isNullOrBlank()) onClearMessages()
-                        },
-                        label = { Text("Password") },
-                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
-                        singleLine = true,
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(
-                            onDone = {
-                                if (!isLoading && identifier.isNotBlank() && password.isNotBlank()) {
-                                    onLogin(serverUrl, identifier.trim(), password)
-                                }
-                            }
-                        ),
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = if (showPassword) "Hide password" else "Show password"
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = { showServerEditor = !showServerEditor }) {
-                            Icon(Icons.Outlined.Dns, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = serverUrl.removePrefix("https://").removePrefix("http://").take(26),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            Icon(
-                                imageVector = if (showServerEditor) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        TextButton(onClick = { showForgotDialog = true }) {
-                            Text("Forgot Password?")
-                        }
-                    }
-
-                    AnimatedVisibility(visible = showServerEditor) {
-                        OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = { serverUrl = it },
-                            label = { Text("School Server URL (HTTPS)") },
-                            placeholder = { Text(DriverViewModel.DEFAULT_SERVER_URL) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                    }
-
-                    Button(
-                        onClick = { onLogin(serverUrl.trim(), identifier.trim(), password) },
-                        enabled = !isLoading && serverUrl.isNotBlank() && identifier.isNotBlank() && password.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EduColors.DriverAmber,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Connecting to Fleet Server...", fontWeight = FontWeight.SemiBold)
-                        } else {
-                            Text("Sign In to Cockpit", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onDemoPreview,
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Text("Explore Driver Demo Mode", fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(EduColors.Success)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Live GPS activates only after you start a bus trip",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
         }
     }
 
-    if (showForgotDialog) {
-        var resetId by remember(identifier) { mutableStateOf(identifier) }
-        var otpCode by remember { mutableStateOf("") }
-        var newPwd by remember { mutableStateOf("") }
-        var confirmPwd by remember { mutableStateOf("") }
-        var otpRequested by remember { mutableStateOf(false) }
+    if (uiState.forgotPassword.isOpen) {
+        ForgotPasswordDialog(
+            state = uiState.forgotPassword,
+            onDismiss = { vm.closeForgotPassword() },
+            onSendOtp = { id, channel -> vm.sendForgotOtp(id, channel) },
+            onVerifyOtp = { otp -> vm.verifyForgotOtpStep(otp) },
+            onSubmitPassword = { p1, p2 -> vm.submitNewPasswordFromReset(p1, p2) }
+        )
+    }
 
+    if (showSupportDialog) {
         AlertDialog(
-            onDismissRequest = { showForgotDialog = false },
-            title = { Text("Reset Driver Password", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { showSupportDialog = false },
+            title = { Text("Transport & Login Support", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "Enter your Driver ID or registered mobile/email to receive a 6-digit OTP.",
+                        "If your mobile number is not linked or you cannot access your Driver ID, please contact the School Transport Office or Admin.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (uiState.branding.supportPhone.isNotBlank()) {
+                        Text(
+                            "School Helpline: ${uiState.branding.supportPhone}",
+                            fontWeight = FontWeight.SemiBold,
+                            color = royalBlue
+                        )
+                    }
+                    Text(
+                        "Or try 'Driver Portal' quick preview chip at top-right if demo access is enabled.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = Color(0xFF64748B)
                     )
-                    OutlinedTextField(
-                        value = resetId,
-                        onValueChange = { resetId = it },
-                        label = { Text("Driver ID / Mobile / Email") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (otpRequested) {
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSupportDialog = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun OrDividerRow() {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFDCE3EE))
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFFF1F5F9),
+            modifier = Modifier.padding(horizontal = 10.dp)
+        ) {
+            Text(
+                "OR",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF64748B),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+            )
+        }
+        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFDCE3EE))
+    }
+}
+
+@Composable
+private fun LoginFeedbackBanner(text: String, isError: Boolean) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = if (isError) Color(0xFFFEF2F2) else Color(0xFFECFDF5),
+        border = BorderStroke(1.dp, if (isError) Color(0xFFFECACA) else Color(0xFFA7F3D0))
+    ) {
+        Text(
+            text = text,
+            color = if (isError) Color(0xFFB91C1C) else Color(0xFF047857),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun ForgotPasswordDialog(
+    state: ForgotPasswordUiState,
+    onDismiss: () -> Unit,
+    onSendOtp: (String, String) -> Unit,
+    onVerifyOtp: (String) -> Unit,
+    onSubmitPassword: (String, String) -> Unit
+) {
+    var idInput by remember(state.identifier) { mutableStateOf(state.identifier) }
+    var otpInput by remember { mutableStateOf("") }
+    var newPwd by remember { mutableStateOf("") }
+    var confirmPwd by remember { mutableStateOf("") }
+    var showPwd by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = when (state.step) {
+                    1 -> "Reset Driver Password"
+                    2 -> "Verify Security OTP"
+                    3 -> "Create New Password"
+                    else -> "Password Updated"
+                },
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!state.error.isNullOrBlank()) {
+                    LoginFeedbackBanner(state.error, isError = true)
+                } else if (!state.info.isNullOrBlank()) {
+                    LoginFeedbackBanner(state.info, isError = false)
+                }
+
+                when (state.step) {
+                    1 -> {
+                        Text(
+                            "Enter your registered WhatsApp mobile number, Email, or Driver ID.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         OutlinedTextField(
-                            value = otpCode,
-                            onValueChange = { if (it.length <= 6) otpCode = it.filter { c -> c.isDigit() } },
-                            label = { Text("6-Digit OTP") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            value = idInput,
+                            onValueChange = { idInput = it },
+                            label = { Text("Mobile / Email / Driver ID") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                    2 -> {
+                        Text(
+                            "Enter the 6-digit OTP sent to ${state.maskedTarget.ifBlank { state.identifier }}.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedTextField(
+                            value = otpInput,
+                            onValueChange = { otpInput = it.filter { c -> c.isDigit() }.take(6) },
+                            label = { Text("6-Digit OTP") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            if (state.emailFallbackAvailable && state.channel != "email") {
+                                TextButton(onClick = { onSendOtp(state.identifier, "email") }) {
+                                    Text("Use Email OTP", fontSize = 12.sp)
+                                }
+                            }
+                            TextButton(
+                                onClick = { onSendOtp(state.identifier, state.channel) },
+                                enabled = state.cooldownSeconds == 0 && !state.isBusy
+                            ) {
+                                Text(
+                                    if (state.cooldownSeconds > 0) "Resend (${state.cooldownSeconds}s)" else "Resend OTP",
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                    3 -> {
                         OutlinedTextField(
                             value = newPwd,
                             onValueChange = { newPwd = it },
                             label = { Text("New Password (min 6 chars)") },
-                            visualTransformation = PasswordVisualTransformation(),
+                            visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPwd = !showPwd }) {
+                                    Icon(if (showPwd) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null)
+                                }
+                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = confirmPwd,
                             onValueChange = { confirmPwd = it },
-                            label = { Text("Confirm Password") },
-                            visualTransformation = PasswordVisualTransformation(),
+                            label = { Text("Confirm New Password") },
+                            visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                }
-            },
-            confirmButton = {
-                if (!otpRequested) {
-                    Button(
-                        onClick = {
-                            onRequestOtp(serverUrl, resetId)
-                            if (resetId.isNotBlank()) otpRequested = true
+                    4 -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = EduColors.Success)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Your password has been reset successfully. Please sign in with your new password.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
-                    ) { Text("Send OTP") }
-                } else {
-                    Button(
-                        onClick = {
-                            onResetPasswordWithOtp(serverUrl, resetId, otpCode, newPwd, confirmPwd) {
-                                showForgotDialog = false
-                            }
-                        }
-                    ) { Text("Update Password") }
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showForgotDialog = false }) { Text("Cancel") }
             }
-        )
-    }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    when (state.step) {
+                        1 -> onSendOtp(idInput, "auto")
+                        2 -> onVerifyOtp(otpInput)
+                        3 -> onSubmitPassword(newPwd, confirmPwd)
+                        else -> onDismiss()
+                    }
+                },
+                enabled = !state.isBusy
+            ) {
+                Text(
+                    when (state.step) {
+                        1 -> "Send OTP"
+                        2 -> "Verify OTP"
+                        3 -> "Reset Password"
+                        else -> "Back to Login"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            if (state.step < 4) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }

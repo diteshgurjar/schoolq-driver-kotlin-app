@@ -31,7 +31,8 @@ sealed class ApiResult<out T> {
     data class Failure(
         val message: String,
         val httpCode: Int = 0,
-        val isNetworkError: Boolean = false
+        val isNetworkError: Boolean = false,
+        val payload: JSONObject? = null
     ) : ApiResult<Nothing>()
 }
 
@@ -118,21 +119,84 @@ class ApiClient(
 
         return when (val res = performCall(req)) {
             is ApiResult.Failure -> res
-            is ApiResult.Success -> {
-                val json = res.data
-                val auth = json.optJSONObject("auth") ?: JSONObject()
-                val token = auth.optStr("token")
-                val refresh = auth.optStr("refresh_token")
-                if (token.isEmpty()) {
-                    return ApiResult.Failure("Server returned empty authentication token.")
-                }
-                tokenStore.saveServerUrl(baseUrl)
-                tokenStore.saveTokens(TokenPair(token, refresh, auth.optStr("expires_at")))
-                val session = parseSessionResponse(json, baseUrl)
-                tokenStore.saveSessionSnapshot(session)
-                ApiResult.Success(session)
-            }
+            is ApiResult.Success -> persistLoginResponse(baseUrl, res.data)
         }
+    }
+
+    suspend fun verifyLoginOtp(
+        serverUrl: String,
+        identifier: String,
+        otp: String,
+        portal: String
+    ): ApiResult<SessionState> {
+        val baseUrl = InputValidator.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty()) return ApiResult.Failure("Server URL is required.")
+        val payload = JSONObject().apply {
+            put("identifier", identifier.trim())
+            put("otp", otp.trim())
+            put("portal", portal)
+            put("app_client", appClient.wireValue)
+            put("device_platform", "android")
+            put("device_name", android.os.Build.MODEL ?: "Android Device")
+        }
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/auth.php?action=verify_login_otp")
+            .addHeader("Accept", "application/json")
+            .addHeader("X-App-Client", appClient.wireValue)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        return when (val res = performCall(req)) {
+            is ApiResult.Failure -> res
+            is ApiResult.Success -> persistLoginResponse(baseUrl, res.data)
+        }
+    }
+
+    suspend fun publicGet(serverUrl: String, endpointPath: String): ApiResult<JSONObject> {
+        val baseUrl = InputValidator.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty()) return ApiResult.Failure("Server URL is required.")
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/$endpointPath")
+            .addHeader("Accept", "application/json")
+            .addHeader("X-App-Client", appClient.wireValue)
+            .get()
+            .build()
+        return performCall(req)
+    }
+
+    suspend fun publicPost(serverUrl: String, endpointPath: String, payload: JSONObject): ApiResult<JSONObject> {
+        val baseUrl = InputValidator.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty()) return ApiResult.Failure("Server URL is required.")
+        val req = Request.Builder()
+            .url("$baseUrl/api/v1/$endpointPath")
+            .addHeader("Accept", "application/json")
+            .addHeader("X-App-Client", appClient.wireValue)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        return performCall(req)
+    }
+
+    suspend fun getExternalJson(fullUrl: String): ApiResult<JSONObject> {
+        val req = Request.Builder()
+            .url(fullUrl)
+            .addHeader("Accept", "application/json")
+            .get()
+            .build()
+        return performCall(req)
+    }
+
+    private fun persistLoginResponse(baseUrl: String, json: JSONObject): ApiResult<SessionState> {
+        val auth = json.optJSONObject("auth") ?: JSONObject()
+        val token = auth.optStr("token")
+        val refresh = auth.optStr("refresh_token")
+        if (token.isEmpty()) {
+            return ApiResult.Failure("Server returned empty authentication token.")
+        }
+        tokenStore.saveServerUrl(baseUrl)
+        tokenStore.saveTokens(TokenPair(token, refresh, auth.optStr("expires_at")))
+        val session = parseSessionResponse(json, baseUrl)
+        tokenStore.saveSessionSnapshot(session)
+        return ApiResult.Success(session)
     }
 
     fun parseSessionResponse(json: JSONObject, serverUrl: String): SessionState {
@@ -256,7 +320,7 @@ class ApiClient(
                         val errMsg = json?.optStr("error")?.takeIf { it.isNotEmpty() }
                             ?: json?.optStr("message")?.takeIf { it.isNotEmpty() }
                             ?: "HTTP ${resp.code}: Request failed"
-                        return@withContext ApiResult.Failure(errMsg, resp.code, isNetworkError = false)
+                        return@withContext ApiResult.Failure(errMsg, resp.code, isNetworkError = false, payload = json)
                     }
                     if (json == null) {
                         return@withContext ApiResult.Failure("Invalid server response format.", resp.code)

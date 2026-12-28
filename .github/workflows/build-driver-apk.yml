@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-driver-apk:
     runs-on: ubuntu-latest
@@ -17,10 +20,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Run Driver Unit Tests & Build Debug APK
-        run: gradle :driver-app:testDebugUnitTest :driver-app:assembleDebug --no-daemon --stacktrace
-      - name: Upload Driver Debug APK
+      - name: Run Shared & Driver Tests + Build Debug APK
+        run: gradle :shared-core:test :driver-app:testDebugUnitTest :driver-app:assembleDebug --no-daemon --stacktrace
+      - name: Rename Driver APK
+        run: cp driver-app/build/outputs/apk/debug/driver-app-debug.apk SchoolQ-Driver-App-debug.apk
+      - name: Upload Driver Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: schoolq-driver-debug-apk
-          path: driver-app/build/outputs/apk/debug/*.apk
+          path: SchoolQ-Driver-App-debug.apk
+      - name: Publish Driver APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.${{ github.run_number }}
+          name: SchoolQ Driver App v2.0.${{ github.run_number }}
+          body: Automated build of SchoolQ Bus Driver Android App (${{ github.sha }})
+          files: SchoolQ-Driver-App-debug.apk
+          prerelease: false
+          make_latest: true

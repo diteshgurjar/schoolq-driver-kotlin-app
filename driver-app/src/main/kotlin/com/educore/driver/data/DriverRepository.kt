@@ -8,103 +8,259 @@ import com.educore.core.model.DeviceSessionInfo
 import com.educore.core.model.NoticeItem
 import com.educore.core.network.ApiClient
 import com.educore.core.network.ApiResult
+import com.educore.core.security.EncryptedTokenStore
 import com.educore.core.security.optArr
 import com.educore.core.security.optBoolSafe
 import com.educore.core.security.optDbl
 import com.educore.core.security.optIntSafe
 import com.educore.core.security.optStr
+import com.educore.driver.gps.GpsOfflineStore
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.coroutines.resume
 
-class DriverRepository(private val api: ApiClient) {
+class DriverRepository(
+    private val api: ApiClient,
+    private val tokenStore: EncryptedTokenStore,
+    private val offlineStore: GpsOfflineStore
+) {
 
-    suspend fun fetchDashboard(): ApiResult<DriverDashboardBundle> =
-        when (val r = api.getJson("driver.php?action=dashboard")) {
+    suspend fun fetchBranding(serverUrl: String): ApiResult<SchoolBrandingInfo> {
+        return when (val r = api.publicGet(serverUrl, "auth.php?action=branding")) {
             is ApiResult.Failure -> r
             is ApiResult.Success -> {
-                val d = r.data
-                val b = d.optJSONObject("bus") ?: JSONObject()
-                val activeTripObj = d.optJSONObject("active_trip")
-                val tripStatus = b.optStr("trip_status", "idle")
-                val isTripActive = (activeTripObj != null && activeTripObj.optIntSafe("id") > 0) ||
-                    b.optBoolSafe("trip_active") ||
-                    tripStatus.lowercase() in setOf("morning_pickup", "afternoon_drop", "on_route", "delayed", "emergency", "paused")
-
-                val canAssign = d.optBoolSafe("can_assign_student_location") ||
-                    b.optBoolSafe("can_assign_student_location") ||
-                    b.optIntSafe("driver_can_assign_location") == 1
-
-                val bus = AssignedBusInfo(
-                    id = b.optIntSafe("id", b.optIntSafe("bus_id")),
-                    busNumber = b.optStr("bus_number", "Not Assigned"),
-                    registrationNo = b.optStr("registration_no"),
-                    routeId = b.optIntSafe("route_id"),
-                    routeName = b.optStr("route_name", "No Route"),
-                    tripActive = isTripActive,
-                    activeTripId = activeTripObj?.optIntSafe("id") ?: b.optIntSafe("active_trip_id"),
-                    currentLat = if (b.has("current_lat") && !b.isNull("current_lat")) b.optDbl("current_lat") else null,
-                    currentLng = if (b.has("current_lng") && !b.isNull("current_lng")) b.optDbl("current_lng") else null,
-                    currentSpeedKmh = b.optDbl("current_speed_kmh"),
-                    lastGpsAt = b.optStr("last_gps_at"),
-                    canAssignStudentLocation = canAssign
+                val s = r.data.optJSONObject("school") ?: r.data
+                val tagline = s.optStr("tagline").ifBlank { "Alwar" }
+                ApiResult.Success(
+                    SchoolBrandingInfo(
+                        schoolName = s.optStr("name", "Gurjar Public School"),
+                        subtitle = tagline,
+                        logoUrl = s.optStr("logo_url"),
+                        supportPhone = s.optStr("phone")
+                    )
                 )
+            }
+        }
+    }
 
-                val stopArr = if (d.has("stops")) d.optArr("stops") else d.optArr("route_stops")
-                val stops = List(stopArr.length()) { i ->
-                    val s = stopArr.optJSONObject(i) ?: JSONObject()
-                    RouteStopItem(
-                        id = s.optIntSafe("id"),
-                        stopName = s.optStr("stop_name"),
-                        arrivalTime = s.optStr("pickup_time", s.optStr("morning_time", s.optStr("arrival_time", "-"))),
-                        afternoonTime = s.optStr("drop_time", s.optStr("afternoon_time", "")),
-                        latitude = if (s.has("latitude") && !s.isNull("latitude")) s.optDbl("latitude") else null,
-                        longitude = if (s.has("longitude") && !s.isNull("longitude")) s.optDbl("longitude") else null,
-                        sequenceOrder = s.optIntSafe("stop_order", s.optIntSafe("sequence_order", i + 1))
-                    )
-                }
+    suspend fun sendLoginOtp(serverUrl: String, mobileOrId: String, channel: String = "whatsapp"): ApiResult<OtpDispatchResult> {
+        val body = JSONObject()
+            .put("identifier", mobileOrId.trim())
+            .put("portal", "driver")
+            .put("channel", channel)
+        return when (val r = api.publicPost(serverUrl, "auth.php?action=send_login_otp", body)) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> ApiResult.Success(parseOtpResult(r.data))
+        }
+    }
 
-                val tripArr = d.optArr("recent_trips")
-                val trips = List(tripArr.length()) { i ->
-                    val t = tripArr.optJSONObject(i) ?: JSONObject()
-                    val ended = t.optStr("ended_at")
-                    TripLogItem(
-                        id = t.optIntSafe("id"),
-                        tripType = t.optStr("trip_type", "morning_pickup"),
-                        status = if (ended.isBlank() || ended == "null") "active" else t.optStr("status", "completed"),
-                        startedAt = t.optStr("started_at"),
-                        endedAt = if (ended == "null") "" else ended,
-                        distanceKm = t.optDbl("distance_km")
-                    )
-                }
+    suspend fun requestPasswordResetOtp(serverUrl: String, identifier: String, channel: String = "auto"): ApiResult<OtpDispatchResult> {
+        val body = JSONObject()
+            .put("identifier", identifier.trim())
+            .put("portal", "driver")
+            .put("channel", channel)
+        return when (val r = api.publicPost(serverUrl, "auth.php?action=forgot_otp", body)) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> ApiResult.Success(parseOtpResult(r.data))
+        }
+    }
 
+    suspend fun verifyResetOtp(serverUrl: String, identifier: String, otp: String): ApiResult<String> {
+        val body = JSONObject()
+            .put("identifier", identifier.trim())
+            .put("portal", "driver")
+            .put("otp", otp.trim())
+        return when (val r = api.publicPost(serverUrl, "auth.php?action=verify_reset_otp", body)) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> ApiResult.Success(r.data.optStr("message", "OTP verified"))
+        }
+    }
+
+    suspend fun resetPasswordWithOtp(
+        serverUrl: String,
+        identifier: String,
+        otp: String,
+        newPassword: String,
+        confirmPassword: String
+    ): ApiResult<String> {
+        val body = JSONObject()
+            .put("identifier", identifier.trim())
+            .put("portal", "driver")
+            .put("otp", otp.trim())
+            .put("new_password", newPassword)
+            .put("confirm_password", confirmPassword)
+        return when (val r = api.publicPost(serverUrl, "auth.php?action=reset_with_otp", body)) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> ApiResult.Success(r.data.optStr("message", "Password updated"))
+        }
+    }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String, confirmPassword: String): ApiResult<String> {
+        val body = JSONObject()
+            .put("current_password", currentPassword)
+            .put("new_password", newPassword)
+            .put("confirm_password", confirmPassword)
+        return when (val r = api.postJson("auth.php?action=change_password", body)) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> ApiResult.Success(r.data.optStr("message", "Password changed successfully."))
+        }
+    }
+
+    suspend fun fetchDashboard(): ApiResult<DriverDashboardBundle> {
+        return when (val r = api.getJson("driver.php?action=dashboard")) {
+            is ApiResult.Success -> {
+                tokenStore.saveOfflineCache(CACHE_DASHBOARD, r.data.toString())
                 val staffDash = api.getJson("staff.php?action=dashboard")
                 val checkInStatus = if (staffDash is ApiResult.Success) {
                     val att = staffDash.data.optJSONObject("today_att") ?: JSONObject()
                     att.optStr("status", "not_checked_in")
                 } else "not_checked_in"
-
-                ApiResult.Success(
-                    DriverDashboardBundle(
-                        bus = bus,
-                        totalStudents = d.optIntSafe("total_students", d.optIntSafe("total_assigned_students")),
-                        todayTripStatus = tripStatus,
-                        checkInStatus = checkInStatus,
-                        stops = stops,
-                        recentTrips = trips
-                    )
-                )
+                ApiResult.Success(parseDashboardJson(r.data, checkInStatus, isCachedOffline = false))
+            }
+            is ApiResult.Failure -> {
+                val cached = tokenStore.loadOfflineCache(CACHE_DASHBOARD)
+                if (r.isNetworkError && cached.isNotBlank()) {
+                    val json = runCatching { JSONObject(cached) }.getOrNull()
+                    if (json != null) {
+                        return ApiResult.Success(parseDashboardJson(json, "offline", isCachedOffline = true))
+                    }
+                }
+                r
             }
         }
+    }
+
+    private fun parseDashboardJson(
+        d: JSONObject,
+        checkInStatus: String,
+        isCachedOffline: Boolean
+    ): DriverDashboardBundle {
+        val b = d.optJSONObject("bus") ?: JSONObject()
+        val activeTripObj = d.optJSONObject("active_trip")
+        val tripStatus = b.optStr("trip_status", "idle")
+        val activeTripType = activeTripObj?.optStr("trip_type") ?: when {
+            tripStatus.contains("drop", ignoreCase = true) -> "afternoon_drop"
+            tripStatus.contains("pickup", ignoreCase = true) -> "morning_pickup"
+            else -> ""
+        }
+        val isTripActive = (activeTripObj != null && activeTripObj.optIntSafe("id") > 0) ||
+            b.optBoolSafe("trip_active") ||
+            tripStatus.lowercase() in setOf(
+                "en_route_pickup", "en_route_drop",
+                "morning_pickup", "afternoon_drop", "on_route",
+                "delayed", "emergency", "paused"
+            )
+
+        val canAssign = d.optBoolSafe("can_assign_student_location") ||
+            b.optBoolSafe("can_assign_student_location") ||
+            b.optIntSafe("driver_can_assign_location") == 1
+
+        val bus = AssignedBusInfo(
+            id = b.optIntSafe("id", b.optIntSafe("bus_id")),
+            busNumber = b.optStr("bus_number", "Not Assigned"),
+            registrationNo = b.optStr("registration_no"),
+            routeId = b.optIntSafe("route_id"),
+            routeName = b.optStr("route_name", "No Route Assigned"),
+            tripActive = isTripActive,
+            activeTripId = activeTripObj?.optIntSafe("id") ?: b.optIntSafe("active_trip_id"),
+            activeTripType = activeTripType,
+            tripStatus = tripStatus,
+            currentLat = b.nullableDouble("current_lat"),
+            currentLng = b.nullableDouble("current_lng"),
+            currentSpeedKmh = b.optDbl("current_speed_kmh"),
+            currentHeadingDeg = b.optDbl("current_heading"),
+            lastGpsAt = b.optStr("last_gps_at"),
+            canAssignStudentLocation = canAssign
+        )
+
+        val drv = d.optJSONObject("driver") ?: JSONObject()
+        val driver = DriverProfileInfo(
+            userId = drv.optIntSafe("user_id"),
+            fullName = drv.optStr("full_name", b.optStr("driver_name", "Driver")),
+            employeeId = drv.optStr("employee_id"),
+            phone = drv.optStr("phone", b.optStr("driver_phone")),
+            photoUrl = drv.optStr("photo_url"),
+            licenseNo = drv.optStr("license_no", b.optStr("driver_license_no")),
+            attendantName = drv.optStr("attendant_name", b.optStr("attendant_name")),
+            attendantPhone = drv.optStr("attendant_phone", b.optStr("attendant_phone")),
+            emergencyContact = drv.optStr("emergency_contact"),
+            adminPhone = drv.optStr("admin_phone"),
+            transportManagerPhone = drv.optStr("transport_manager_phone")
+        )
+
+        val campusObj = d.optJSONObject("school_campus") ?: JSONObject()
+        val campus = SchoolCampusInfo(
+            name = campusObj.optStr("name", "School Campus"),
+            logoUrl = campusObj.optStr("logo_url"),
+            lat = campusObj.optDbl("lat").takeIf { it != 0.0 } ?: 28.4595,
+            lng = campusObj.optDbl("lng").takeIf { it != 0.0 } ?: 77.0266
+        )
+
+        val stopArr = if (d.has("stops")) d.optArr("stops") else d.optArr("route_stops")
+        val stops = List(stopArr.length()) { i ->
+            val s = stopArr.optJSONObject(i) ?: JSONObject()
+            RouteStopItem(
+                id = s.optIntSafe("id"),
+                stopName = s.optStr("stop_name"),
+                arrivalTime = s.optStr("pickup_time", s.optStr("morning_time", s.optStr("arrival_time", "-"))),
+                afternoonTime = s.optStr("drop_time", s.optStr("afternoon_time", "")),
+                latitude = s.nullableDouble("latitude"),
+                longitude = s.nullableDouble("longitude"),
+                sequenceOrder = s.optIntSafe("stop_order", s.optIntSafe("sequence_order", i + 1)),
+                studentCount = s.optIntSafe("student_count"),
+                completedToday = s.optBoolSafe("completed_today"),
+                arrivedAtToday = s.optStr("arrived_at_today")
+            )
+        }
+
+        val tripArr = d.optArr("recent_trips")
+        val trips = List(tripArr.length()) { i ->
+            val t = tripArr.optJSONObject(i) ?: JSONObject()
+            val ended = t.optStr("ended_at")
+            TripLogItem(
+                id = t.optIntSafe("id"),
+                tripType = t.optStr("trip_type", "morning_pickup"),
+                status = if (ended.isBlank() || ended == "null") "active" else t.optStr("status", "completed"),
+                startedAt = t.optStr("started_at"),
+                endedAt = if (ended == "null") "" else ended,
+                distanceKm = t.optDbl("distance_km"),
+                durationMinutes = t.optIntSafe("duration_minutes")
+            )
+        }
+
+        return DriverDashboardBundle(
+            bus = bus,
+            driver = driver,
+            schoolCampus = campus,
+            totalStudents = d.optIntSafe("total_students", d.optIntSafe("total_assigned_students")),
+            boardedToday = d.optIntSafe("boarded_today"),
+            droppedToday = d.optIntSafe("dropped_today"),
+            todayTripStatus = tripStatus,
+            checkInStatus = checkInStatus,
+            stops = stops,
+            recentTrips = trips,
+            isCachedOffline = isCachedOffline
+        )
+    }
 
     suspend fun fetchAssignedStudents(busId: Int = 0): List<AssignedStudentItem> {
         val qs = if (busId > 0) "driver.php?action=students&bus_id=$busId" else "driver.php?action=students"
         val r = api.getJson(qs)
-        if (r !is ApiResult.Success) return emptyList()
-        val arr = r.data.optArr("students")
+        val dataJson: JSONObject = when (r) {
+            is ApiResult.Success -> {
+                tokenStore.saveOfflineCache(CACHE_STUDENTS, r.data.toString())
+                r.data
+            }
+            is ApiResult.Failure -> {
+                val cached = tokenStore.loadOfflineCache(CACHE_STUDENTS)
+                runCatching { JSONObject(cached) }.getOrNull() ?: return emptyList()
+            }
+        }
+        val arr = dataJson.optArr("students")
         return List(arr.length()) { i ->
             val s = arr.optJSONObject(i) ?: JSONObject()
             val rawSafety = s.optStr("boarding_status", s.optStr("safety_event_today", "pending"))
@@ -114,16 +270,31 @@ class DriverRepository(private val api: ApiClient) {
                 "missing_student", "missing" -> "missing"
                 else -> "pending"
             }
+            val pickupStatus = s.optStr("pickup_status").ifBlank {
+                when (mappedStatus) {
+                    "boarded", "dropped" -> "boarded"
+                    "missing" -> "absent"
+                    else -> "pending"
+                }
+            }
+            val dropStatus = s.optStr("drop_status").ifBlank {
+                if (mappedStatus == "dropped") "dropped" else "pending"
+            }
             AssignedStudentItem(
                 studentId = s.optIntSafe("student_id", s.optIntSafe("id")),
                 admissionNo = s.optStr("admission_no"),
+                rollNo = s.optStr("roll_no"),
                 fullName = s.optStr("full_name"),
+                photoUrl = s.optStr("photo_url"),
                 className = s.optStr("class_name"),
                 sectionName = s.optStr("section_name"),
+                stopId = s.optIntSafe("stop_id"),
                 stopName = s.optStr("stop_name", "Stop Unassigned"),
                 pickupTime = s.optStr("pickup_time", s.optStr("morning_time", "-")),
                 parentPhone = s.optStr("parent_phone", s.optStr("father_phone", "")),
                 boardingStatus = mappedStatus,
+                pickupStatus = pickupStatus,
+                dropStatus = dropStatus,
                 pickupLat = s.nullableDouble("pickup_lat"),
                 pickupLng = s.nullableDouble("pickup_lng"),
                 pickupAddress = s.optStr("pickup_address"),
@@ -234,11 +405,17 @@ class DriverRepository(private val api: ApiClient) {
         }
     }
 
-    suspend fun notifyStopReached(busId: Int, stopId: Int): ApiResult<String> {
+    suspend fun notifyStopReached(busId: Int, stopId: Int, stopName: String = "Stop"): ApiResult<String> {
+        val endpoint = "driver.php?action=stop_reached"
         val body = JSONObject().put("bus_id", busId).put("stop_id", stopId)
-        return when (val r = api.postJson("driver.php?action=stop_reached", body)) {
-            is ApiResult.Failure -> r
-            is ApiResult.Success -> ApiResult.Success(r.data.optStr("stop_name", "Stop") + " · ${r.data.optIntSafe("notified_users")} families notified")
+        return when (val r = api.postJson(endpoint, body)) {
+            is ApiResult.Success -> ApiResult.Success(r.data.optStr("stop_name", stopName) + " · ${r.data.optIntSafe("notified_users")} families notified")
+            is ApiResult.Failure -> {
+                if (r.isNetworkError) {
+                    offlineStore.enqueueAction(endpoint, body.toString(), "Stop arrived: $stopName")
+                    ApiResult.Success("Saved offline · will notify families when online")
+                } else r
+            }
         }
     }
 
@@ -248,18 +425,130 @@ class DriverRepository(private val api: ApiClient) {
         actionType: String,
         notes: String = "",
         lat: Double? = null,
-        lng: Double? = null
+        lng: Double? = null,
+        stopId: Int = 0
     ): ApiResult<String> {
+        val endpoint = "driver.php?action=safety_action"
         val body = JSONObject()
             .put("bus_id", busId)
             .put("event_type", actionType)
             .put("notes", notes)
+        if (stopId > 0) body.put("stop_id", stopId)
         if (studentId != null && studentId > 0) body.put("student_id", studentId)
         if (lat != null && lng != null) body.put("latitude", lat).put("longitude", lng)
-        return when (val r = api.postJson("driver.php?action=safety_action", body)) {
-            is ApiResult.Failure -> r
+
+        return when (val r = api.postJson(endpoint, body)) {
             is ApiResult.Success -> ApiResult.Success(r.data.optStr("message", "Safety update logged."))
+            is ApiResult.Failure -> {
+                if (r.isNetworkError && actionType in setOf("pickup_ok", "drop_ok", "missing_student", "not_available")) {
+                    offlineStore.enqueueAction(endpoint, body.toString(), "Attendance: $actionType (#${studentId ?: 0})")
+                    ApiResult.Success("Saved offline · will auto-sync when online")
+                } else r
+            }
         }
+    }
+
+    suspend fun syncPendingOfflineActions(): Int {
+        val pending = offlineStore.peekActions(50)
+        if (pending.isEmpty()) return 0
+        var synced = 0
+        for (item in pending) {
+            val payload = runCatching { JSONObject(item.payloadJson) }.getOrNull() ?: continue
+            when (val r = api.postJson(item.actionEndpoint, payload)) {
+                is ApiResult.Success -> {
+                    offlineStore.deleteAction(item.id)
+                    synced++
+                }
+                is ApiResult.Failure -> {
+                    if (r.isNetworkError) break
+                    // Non-network rejection (4xx/already handled): remove stale row so queue does not stick
+                    if (r.httpCode in 400..499) {
+                        offlineStore.deleteAction(item.id)
+                    }
+                }
+            }
+        }
+        return synced
+    }
+
+    suspend fun fetchRoadRoute(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double
+    ): RoadNavigationRoute? {
+        val url = "https://router.project-osrm.org/route/v1/driving/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true"
+        val res = api.getExternalJson(url)
+        if (res !is ApiResult.Success) return null
+        val routes = res.data.optArr("routes")
+        if (routes.length() == 0) return null
+        val r0 = routes.optJSONObject(0) ?: return null
+        val totalDist = r0.optDbl("distance")
+        val totalDur = r0.optDbl("duration")
+        val geom = r0.optJSONObject("geometry")
+        val coordsArr = geom?.optArr("coordinates") ?: JSONArray()
+        val path = ArrayList<Pair<Double, Double>>(coordsArr.length())
+        for (i in 0 until coordsArr.length()) {
+            val pair = coordsArr.optJSONArray(i) ?: continue
+            if (pair.length() >= 2) {
+                path += (pair.optDouble(1) to pair.optDouble(0))
+            }
+        }
+        var nextInstruction = "Continue on assigned route"
+        var nextDist = totalDist
+        val legs = r0.optArr("legs")
+        if (legs.length() > 0) {
+            val steps = legs.optJSONObject(0)?.optArr("steps")
+            if (steps != null && steps.length() > 0) {
+                val targetStep = if (steps.length() > 1) steps.optJSONObject(1) else steps.optJSONObject(0)
+                val stepZero = steps.optJSONObject(0)
+                val maneuver = targetStep?.optJSONObject("maneuver") ?: stepZero?.optJSONObject("maneuver")
+                val type = maneuver?.optStr("type").orEmpty()
+                val mod = maneuver?.optStr("modifier").orEmpty()
+                val roadName = targetStep?.optStr("name").orEmpty()
+                val verb = when (type) {
+                    "turn" -> if (mod.isNotBlank()) "Turn $mod" else "Turn"
+                    "roundabout" -> "Enter roundabout"
+                    "arrive" -> "Arrive at stop"
+                    "depart" -> "Head out"
+                    else -> if (mod.isNotBlank()) "Keep $mod" else "Continue straight"
+                }
+                nextInstruction = if (roadName.isNotBlank()) "$verb onto $roadName" else verb
+                nextDist = stepZero?.optDbl("distance")?.takeIf { it > 0.0 } ?: totalDist
+            }
+        }
+        return RoadNavigationRoute(
+            coordinates = path,
+            distanceMeters = totalDist,
+            durationSeconds = totalDur,
+            nextInstruction = nextInstruction,
+            nextDistanceMeters = nextDist
+        )
+    }
+
+    suspend fun fetchNotifications(): List<DriverNotificationItem> {
+        val r = api.getJson("driver.php?action=notifications")
+        val raw = if (r is ApiResult.Success) r else api.getJson("common.php?action=notifications")
+        if (raw !is ApiResult.Success) return emptyList()
+        val arr = raw.data.optArr("items")
+        return List(arr.length()) { i ->
+            val n = arr.optJSONObject(i) ?: JSONObject()
+            DriverNotificationItem(
+                id = n.optIntSafe("id"),
+                title = n.optStr("title"),
+                body = n.optStr("body"),
+                type = n.optStr("type", "general"),
+                isRead = n.optIntSafe("is_read") == 1 || n.optBoolSafe("is_read"),
+                createdAt = n.optStr("created_at")
+            )
+        }
+    }
+
+    suspend fun markNotificationRead(id: Int? = null, all: Boolean = false) {
+        val body = JSONObject()
+        if (all) body.put("all", true)
+        if (id != null && id > 0) body.put("id", id)
+        api.postJson("driver.php?action=mark_notification_read", body)
     }
 
     suspend fun fetchExpenses(busId: Int = 0): List<DriverExpenseItem> {
@@ -423,9 +712,25 @@ class DriverRepository(private val api: ApiClient) {
         }
     }
 
+    private fun parseOtpResult(json: JSONObject): OtpDispatchResult =
+        OtpDispatchResult(
+            channel = json.optStr("channel", "whatsapp"),
+            maskedTarget = json.optStr("masked_target"),
+            maskedEmail = json.optStr("masked_email"),
+            emailFallbackAvailable = json.optBoolSafe("email_fallback_available"),
+            cooldownSeconds = json.optIntSafe("cooldown", 30),
+            expiresInSec = json.optIntSafe("expires_in_sec", 300),
+            message = json.optStr("message", "OTP sent.")
+        )
+
     private fun JSONObject.nullableDouble(key: String): Double? {
         if (!has(key) || isNull(key)) return null
         val v = optDbl(key)
         return if (v == 0.0) null else v
+    }
+
+    private companion object {
+        const val CACHE_DASHBOARD = "driver_dashboard_json"
+        const val CACHE_STUDENTS = "driver_students_json"
     }
 }
