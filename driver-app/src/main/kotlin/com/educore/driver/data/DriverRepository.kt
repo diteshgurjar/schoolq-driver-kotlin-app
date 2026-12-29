@@ -338,7 +338,9 @@ class DriverRepository(
                         pickupAddress = o.optStr("pickup_address"),
                         dropLat = o.nullableDouble("drop_lat"),
                         dropLng = o.nullableDouble("drop_lng"),
-                        dropAddress = o.optStr("drop_address")
+                        dropAddress = o.optStr("drop_address"),
+                        hasFaceDescriptor = o.optBoolSafe("has_face_descriptor"),
+                        hasFaceSource = o.optBoolSafe("has_face_source") || o.optStr("photo_url").isNotBlank()
                     )
                 }
                 ApiResult.Success(list)
@@ -355,7 +357,8 @@ class DriverRepository(
         pickupAddress: String,
         dropLat: Double?,
         dropLng: Double?,
-        dropAddress: String
+        dropAddress: String,
+        faceVerificationToken: String = ""
     ): ApiResult<String> {
         val body = JSONObject().put("student_id", studentId)
         if (busId > 0) body.put("bus_id", busId)
@@ -368,6 +371,9 @@ class DriverRepository(
             body.put("drop_lat", dropLat).put("drop_lng", dropLng)
         }
         if (dropAddress.isNotBlank()) body.put("drop_address", dropAddress.trim())
+        if (faceVerificationToken.isNotBlank()) {
+            body.put("face_verification_token", faceVerificationToken)
+        }
 
         return when (val r = api.postJson("driver.php?action=assign_student_location", body)) {
             is ApiResult.Failure -> r

@@ -102,7 +102,9 @@ data class StudentLookupItem(
     val pickupAddress: String = "",
     val dropLat: Double? = null,
     val dropLng: Double? = null,
-    val dropAddress: String = ""
+    val dropAddress: String = "",
+    val hasFaceDescriptor: Boolean = false,
+    val hasFaceSource: Boolean = false
 )
 
 data class TripLogItem(

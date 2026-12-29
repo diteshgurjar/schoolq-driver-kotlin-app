@@ -198,22 +198,24 @@ fun FaceScannerScreen(
                                 it.boundingBox.width() > 45 && it.boundingBox.height() > 45
                             }
                             if (validFace != null) {
-                                val upright = runCatching {
+                                val box = validFace.boundingBox
+                                val faceCrop = runCatching {
                                     val rawBmp = imageProxy.toBitmap()
-                                    rotateBitmap(rawBmp, rot.toFloat(), mirror = useFrontCamera)
+                                    val upright = rotateBitmapNoMirror(rawBmp, rot.toFloat())
+                                    cropFaceWithMargin(upright, box, maxSide = 224)
                                 }.getOrNull()
-                                if (upright != null) {
+                                if (faceCrop != null) {
                                     synchronized(frameLock) {
                                         if (!isDisposed) {
-                                            latestCapturedBitmap = upright
+                                            latestCapturedBitmap = faceCrop
                                         }
                                     }
                                     mainExecutor.execute {
                                         if (!isDisposed) {
                                             faceDetected = true
                                             localNotice = null
-                                            stableFrames = (stableFrames + 1).coerceAtMost(4)
-                                            scanProgress = (stableFrames / 4f).coerceIn(0.25f, 1f)
+                                            stableFrames = (stableFrames + 1).coerceAtMost(2)
+                                            scanProgress = (stableFrames / 2f).coerceIn(0.5f, 1f)
                                         }
                                     }
                                 }
@@ -222,7 +224,7 @@ fun FaceScannerScreen(
                                     if (!isDisposed) {
                                         faceDetected = false
                                         stableFrames = (stableFrames - 1).coerceAtLeast(0)
-                                        scanProgress = (stableFrames / 4f).coerceIn(0f, 1f)
+                                        scanProgress = (stableFrames / 2f).coerceIn(0f, 1f)
                                     }
                                 }
                             }
@@ -264,9 +266,9 @@ fun FaceScannerScreen(
         onCaptureAndVerify(jpeg)
     }
 
-    // Automatically submit live capture once 4 stable face frames are seen (unless showing an error waiting for Retry)
+    // Automatically submit live capture once 2 stable face frames are seen (unless showing an error waiting for Retry)
     LaunchedEffect(stableFrames, serverError, isServerVerifying, submittedForVerify) {
-        if (stableFrames >= 4 && !submittedForVerify && !isServerVerifying && serverError.isNullOrBlank()) {
+        if (stableFrames >= 2 && !submittedForVerify && !isServerVerifying && serverError.isNullOrBlank()) {
             triggerCaptureSubmission()
         }
     }
@@ -515,24 +517,44 @@ fun FaceScannerScreen(
     }
 }
 
-private fun rotateBitmap(source: Bitmap, degrees: Float, mirror: Boolean): Bitmap {
-    if (degrees == 0f && !mirror) return source
+private fun rotateBitmapNoMirror(source: Bitmap, degrees: Float): Bitmap {
+    if (degrees == 0f) return source
     val matrix = Matrix()
-    if (degrees != 0f) matrix.postRotate(degrees)
-    if (mirror) matrix.postScale(-1f, 1f, source.width / 2f, source.height / 2f)
+    matrix.postRotate(degrees)
     return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+}
+
+private fun cropFaceWithMargin(source: Bitmap, box: android.graphics.Rect, maxSide: Int = 224): Bitmap {
+    val w = source.width
+    val h = source.height
+    val padX = (box.width() * 0.38f).toInt()
+    val padY = (box.height() * 0.38f).toInt()
+    val left = (box.left - padX).coerceIn(0, (w - 2).coerceAtLeast(0))
+    val top = (box.top - padY).coerceIn(0, (h - 2).coerceAtLeast(0))
+    val right = (box.right + padX).coerceIn((left + 2).coerceAtMost(w), w)
+    val bottom = (box.bottom + padY).coerceIn((top + 2).coerceAtMost(h), h)
+    val cropW = (right - left).coerceAtLeast(1)
+    val cropH = (bottom - top).coerceAtLeast(1)
+    val cropped = Bitmap.createBitmap(source, left, top, cropW, cropH)
+    val scale = minOf(maxSide.toFloat() / cropped.width.coerceAtLeast(1), maxSide.toFloat() / cropped.height.coerceAtLeast(1), 1f)
+    return if (scale < 1f) {
+        val nw = (cropped.width * scale).toInt().coerceAtLeast(1)
+        val nh = (cropped.height * scale).toInt().coerceAtLeast(1)
+        Bitmap.createScaledBitmap(cropped, nw, nh, true)
+    } else {
+        cropped
+    }
 }
 
 private fun encodeBitmapToJpeg(bitmap: Bitmap): ByteArray? {
     return runCatching {
-        val maxSide = 600
+        val maxSide = 260
         val scale = minOf(maxSide.toFloat() / bitmap.width.coerceAtLeast(1), maxSide.toFloat() / bitmap.height.coerceAtLeast(1), 1f)
         val scaled = if (scale < 1f) {
             Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
         } else bitmap
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        if (scaled !== bitmap) scaled.recycle()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 84, out)
         out.toByteArray()
     }.getOrNull()
 }

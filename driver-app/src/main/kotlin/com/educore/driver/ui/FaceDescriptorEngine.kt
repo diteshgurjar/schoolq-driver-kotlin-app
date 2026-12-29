@@ -272,6 +272,16 @@ class FaceDescriptorEngine(private val appContext: Context) {
       faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
     ]);
+    // Pre-warm tensor pipeline silently so live camera scan starts hot (~0.5s extraction)
+    try {
+      const warm = document.createElement('canvas');
+      warm.width = 160;
+      warm.height = 160;
+      await faceapi.detectSingleFace(
+        warm,
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.5 })
+      );
+    } catch (_w) {}
     modelsOk = true;
   } catch (e) {
     modelsOk = false;
@@ -279,22 +289,31 @@ class FaceDescriptorEngine(private val appContext: Context) {
   }
   if (window.FaceBridge) window.FaceBridge.onEngineReady(modelsOk, initErr);
 
-  async function runDetectPass(canvas, img) {
+  async function runDetectPass(canvas, img, isPreCropped) {
+    if (isPreCropped) {
+      // Fast 160px pass for already ML-Kit-cropped faces (~6.7x fewer operations than 416px)
+      let det = await faceapi.detectSingleFace(
+        img,
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.20 })
+      ).withFaceLandmarks().withFaceDescriptor();
+      if (det && det.descriptor) return det;
+
+      det = await faceapi.detectSingleFace(
+        canvas,
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.14 })
+      ).withFaceLandmarks().withFaceDescriptor();
+      return det;
+    }
+
     let det = await faceapi.detectSingleFace(
       canvas,
-      new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.20 })
+      new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.20 })
     ).withFaceLandmarks().withFaceDescriptor();
 
     if (!det) {
       det = await faceapi.detectSingleFace(
         img,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.14 })
-      ).withFaceLandmarks().withFaceDescriptor();
-    }
-    if (!det) {
-      det = await faceapi.detectSingleFace(
-        canvas,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.12 })
+        new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.15 })
       ).withFaceLandmarks().withFaceDescriptor();
     }
     return det;
@@ -312,25 +331,24 @@ class FaceDescriptorEngine(private val appContext: Context) {
         img.onerror = () => rej(new Error('Failed to decode face image'));
         img.src = dataUri;
       });
-      const scale = Math.min(1, 560 / Math.max(img.width || 1, img.height || 1));
-      const drawW = Math.max(120, Math.round((img.width || 320) * scale));
-      const drawH = Math.max(120, Math.round((img.height || 320) * scale));
-      // Pad image by 22% whitespace margin so tight portraits & close selfies both detect cleanly
-      const padW = Math.round(drawW * 1.44);
-      const padH = Math.round(drawH * 1.44);
+      const isPreCropped = Math.max(img.width || 0, img.height || 0) <= 260;
+      const scale = Math.min(1, 480 / Math.max(img.width || 1, img.height || 1));
+      const drawW = Math.max(120, Math.round((img.width || 224) * scale));
+      const drawH = Math.max(120, Math.round((img.height || 224) * scale));
+      const margin = isPreCropped ? 1.24 : 1.40;
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(240, padW);
-      canvas.height = Math.max(240, padH);
+      canvas.width = Math.max(200, Math.round(drawW * margin));
+      canvas.height = Math.max(200, Math.round(drawH * margin));
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, (canvas.width - drawW) / 2, (canvas.height - drawH) / 2, drawW, drawH);
 
-      let det = await runDetectPass(canvas, img);
+      let det = await runDetectPass(canvas, img, isPreCropped);
       if ((!det || !det.descriptor) && faceapi.tf && typeof faceapi.tf.getBackend === 'function' && faceapi.tf.getBackend() !== 'cpu') {
         await faceapi.tf.setBackend('cpu');
         await faceapi.tf.ready();
-        det = await runDetectPass(canvas, img);
+        det = await runDetectPass(canvas, img, isPreCropped);
       }
 
       if (!det || !det.descriptor) {

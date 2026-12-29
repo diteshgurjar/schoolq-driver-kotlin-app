@@ -36,6 +36,8 @@ import com.educore.driver.gps.DriverLocationService
 import com.educore.driver.gps.GpsAdaptivePolicy
 import com.educore.driver.gps.GpsOfflineStore
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,7 +115,8 @@ data class StudentLocationEditorState(
     val dropLngText: String = "",
     val dropAddress: String = "",
     val isCapturingGps: Boolean = false,
-    val isSaving: Boolean = false
+    val isSaving: Boolean = false,
+    val faceVerificationToken: String = ""
 )
 
 data class PendingStudentMark(
@@ -138,6 +141,7 @@ data class DriverUiState(
     val faceScanRequest: FaceScanRequest? = null,
     val faceScanVerifying: Boolean = false,
     val faceScanError: String? = null,
+    val studentFaceWarning: String? = null,
     val isMapExpanded: Boolean = false,
     val markingStudentIds: Set<Int> = emptySet(),
     val pendingStudentMark: PendingStudentMark? = null,
@@ -685,6 +689,8 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshAll() {
         if (_uiState.value.session.isDemoMode) return
+        // Pre-warm offline face model engine immediately on dashboard load (0 server load)
+        viewModelScope.launch { faceEngine.ensureInitialized() }
         viewModelScope.launch {
             val isFirstLoad = _uiState.value.dashboard.bus.id == 0
             _uiState.update { it.copy(isLoading = isFirstLoad, isRefreshing = !isFirstLoad, errorMessage = null) }
@@ -852,10 +858,28 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startStudentFaceScan(student: StudentLookupItem) {
+        if (!_uiState.value.session.isDemoMode && !student.hasFaceSource) {
+            _uiState.update {
+                it.copy(
+                    studentFaceWarning = "Warning: Student face is not enrolled! ${student.fullName} does not have an AI Face or Profile Photo in the School ERP. Please ask the School Admin to enroll their face or upload a photo before assigning a bus."
+                )
+            }
+            return
+        }
         viewModelScope.launch { faceEngine.ensureInitialized() }
         _uiState.update {
-            it.copy(faceScanRequest = FaceScanRequest.StudentAssignScan(student), faceScanError = null, faceScanVerifying = false, errorMessage = null)
+            it.copy(
+                faceScanRequest = FaceScanRequest.StudentAssignScan(student),
+                faceScanError = null,
+                faceScanVerifying = false,
+                studentFaceWarning = null,
+                errorMessage = null
+            )
         }
+    }
+
+    fun dismissStudentFaceWarning() {
+        _uiState.update { it.copy(studentFaceWarning = null) }
     }
 
     fun dismissFaceScan() {
@@ -882,23 +906,21 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             _uiState.update { it.copy(faceScanVerifying = true, faceScanError = null) }
-            val liveOutcome = faceEngine.extractDescriptorDetailed(jpegBytes)
-            val liveVec = when (liveOutcome) {
-                is FaceExtractOutcome.Success -> liveOutcome.descriptor
-                is FaceExtractOutcome.Failure -> {
-                    _uiState.update {
-                        it.copy(
-                            faceScanVerifying = false,
-                            faceScanError = liveOutcome.reason
-                        )
-                    }
-                    return@launch
-                }
-            }
 
             when (req) {
                 is FaceScanRequest.DriverShiftStart -> {
-                    val profileRes = repo.fetchDriverFaceProfile()
+                    val (liveOutcome, profileRes) = coroutineScope {
+                        val extractJob = async { faceEngine.extractDescriptorDetailed(jpegBytes) }
+                        val profileJob = async { repo.fetchDriverFaceProfile() }
+                        extractJob.await() to profileJob.await()
+                    }
+                    val liveVec = when (liveOutcome) {
+                        is FaceExtractOutcome.Success -> liveOutcome.descriptor
+                        is FaceExtractOutcome.Failure -> {
+                            _uiState.update { it.copy(faceScanVerifying = false, faceScanError = liveOutcome.reason) }
+                            return@launch
+                        }
+                    }
                     if (profileRes is ApiResult.Failure) {
                         _uiState.update {
                             it.copy(
@@ -913,7 +935,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                         _uiState.update {
                             it.copy(
                                 faceScanVerifying = false,
-                                faceScanError = "Driver face not enrolled in Attendance System! Ask School Admin to enroll your AI Face or upload Staff Photo."
+                                faceScanError = "Driver face is not enrolled in Attendance System! Ask School Admin to enroll your AI Face or upload Staff Photo."
                             )
                         }
                         return@launch
@@ -956,11 +978,53 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 is FaceScanRequest.StudentAssignScan -> {
+                    if (!req.student.hasFaceSource) {
+                        _uiState.update {
+                            it.copy(
+                                faceScanVerifying = false,
+                                faceScanError = "Warning: Student face is not enrolled! Ask School Admin to add ${req.student.fullName}'s face or photo first."
+                            )
+                        }
+                        return@launch
+                    }
+                    val (liveOutcome, refBytes) = coroutineScope {
+                        val extractJob = async { faceEngine.extractDescriptorDetailed(jpegBytes) }
+                        val refJob = async {
+                            if (!req.student.hasFaceDescriptor && req.student.photoUrl.isNotBlank()) {
+                                repo.downloadPhotoBytes(req.student.photoUrl)
+                            } else null
+                        }
+                        extractJob.await() to refJob.await()
+                    }
+                    val liveVec = when (liveOutcome) {
+                        is FaceExtractOutcome.Success -> liveOutcome.descriptor
+                        is FaceExtractOutcome.Failure -> {
+                            _uiState.update { it.copy(faceScanVerifying = false, faceScanError = liveOutcome.reason) }
+                            return@launch
+                        }
+                    }
                     var refVec: List<Double>? = null
-                    if (req.student.photoUrl.isNotBlank()) {
-                        val refBytes = repo.downloadPhotoBytes(req.student.photoUrl)
-                        if (refBytes != null) {
-                            refVec = (faceEngine.extractDescriptorDetailed(refBytes) as? FaceExtractOutcome.Success)?.descriptor
+                    if (!req.student.hasFaceDescriptor) {
+                        if (refBytes == null) {
+                            _uiState.update {
+                                it.copy(
+                                    faceScanVerifying = false,
+                                    faceScanError = "Warning: Could not download ${req.student.fullName}'s registered School ERP photo. Ask School Admin to enroll their AI Face first."
+                                )
+                            }
+                            return@launch
+                        }
+                        when (val refRes = faceEngine.extractDescriptorDetailed(refBytes)) {
+                            is FaceExtractOutcome.Success -> refVec = refRes.descriptor
+                            is FaceExtractOutcome.Failure -> {
+                                _uiState.update {
+                                    it.copy(
+                                        faceScanVerifying = false,
+                                        faceScanError = "Warning: No clear face detected in ${req.student.fullName}'s School ERP profile photo. Ask School Admin to enroll their AI Face first."
+                                    )
+                                }
+                                return@launch
+                            }
                         }
                     }
                     val snapUri = "data:image/jpeg;base64," + android.util.Base64.encodeToString(jpegBytes, android.util.Base64.NO_WRAP)
@@ -970,7 +1034,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         is ApiResult.Success -> {
                             _uiState.update { it.copy(faceScanRequest = null, faceScanVerifying = false, faceScanError = null) }
-                            openLocationEditor(req.student)
+                            openLocationEditor(req.student, faceVerificationToken = r.data)
                         }
                     }
                 }
@@ -1310,7 +1374,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun openLocationEditor(student: StudentLookupItem) {
+    fun openLocationEditor(student: StudentLookupItem, faceVerificationToken: String = "") {
         val curGps = gpsTelemetry.value
         val defStop = student.stopId ?: _uiState.value.dashboard.stops.firstOrNull()?.id
         _uiState.update {
@@ -1324,7 +1388,8 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     pickupAddress = student.pickupAddress,
                     dropLatText = student.dropLat?.toString().orEmpty(),
                     dropLngText = student.dropLng?.toString().orEmpty(),
-                    dropAddress = student.dropAddress
+                    dropAddress = student.dropAddress,
+                    faceVerificationToken = faceVerificationToken
                 )
             )
         }
@@ -1456,7 +1521,8 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     pickupAddress = ed.pickupAddress,
                     dropLat = if (hasDrop) dLat else null,
                     dropLng = if (hasDrop) dLng else null,
-                    dropAddress = ed.dropAddress
+                    dropAddress = ed.dropAddress,
+                    faceVerificationToken = ed.faceVerificationToken
                 )
             ) {
                 is ApiResult.Failure -> _uiState.update {

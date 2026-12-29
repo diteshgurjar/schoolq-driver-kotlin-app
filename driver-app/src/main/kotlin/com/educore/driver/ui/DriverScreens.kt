@@ -1693,6 +1693,28 @@ private fun StudentAssignmentSheetContent(state: DriverUiState, vm: DriverViewMo
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        if (state.studentFaceWarning != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = EduColors.Error.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, EduColors.Error.copy(alpha = 0.6f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Face Verification Blocked", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, color = EduColors.Error)
+                        Spacer(Modifier.height(2.dp))
+                        Text(state.studentFaceWarning!!, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    IconButton(onClick = vm::dismissStudentFaceWarning, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Dismiss warning", tint = EduColors.Error, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
         if (state.isSearchingLookup) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
@@ -1724,14 +1746,23 @@ private fun StudentAssignmentSheetContent(state: DriverUiState, vm: DriverViewMo
                                 if (stu.busNumber.isNotBlank()) {
                                     Text("Bus: ${stu.busNumber} (${stu.stopName})", fontSize = 11.sp, color = EduColors.DriverRoyalBlue)
                                 }
+                                Text(
+                                    text = if (stu.hasFaceSource) "Face ID / Photo Ready" else "Face Not Enrolled · Admin Upload Required",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (stu.hasFaceSource) EduColors.Success else EduColors.Error
+                                )
                             }
                             Button(
                                 onClick = { vm.startStudentFaceScan(stu) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (stu.hasFaceSource) EduColors.DriverRoyalBlue else EduColors.Error
+                                )
                             ) {
                                 Icon(Icons.Outlined.Face, null, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Scan", fontSize = 11.5.sp)
+                                Text(if (stu.hasFaceSource) "Scan" else "No Face", fontSize = 11.5.sp)
                             }
                         }
                     }
@@ -1808,6 +1839,23 @@ private fun StudentLocationEditorSheetContent(state: DriverUiState, vm: DriverVi
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        if (!state.errorMessage.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = EduColors.Error.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, EduColors.Error.copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = state.errorMessage,
+                    modifier = Modifier.padding(10.dp),
+                    color = EduColors.Error,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
 
         Button(
             onClick = vm::saveStudentLocationAssignment,
