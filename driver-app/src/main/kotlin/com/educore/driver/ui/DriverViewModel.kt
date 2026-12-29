@@ -116,6 +116,12 @@ data class StudentLocationEditorState(
     val isSaving: Boolean = false
 )
 
+data class PendingStudentMark(
+    val student: AssignedStudentItem,
+    val actionType: String,
+    val actionLabel: String
+)
+
 data class DriverUiState(
     val session: SessionState = SessionState(serverUrl = DriverViewModel.DEFAULT_SERVER_URL),
     val branding: SchoolBrandingInfo = SchoolBrandingInfo(),
@@ -130,7 +136,11 @@ data class DriverUiState(
     val subPage: DriverSubPage = DriverSubPage.NONE,
     val currentShiftPeriod: ShiftPeriod = DriverViewModel.detectShiftPeriod(),
     val faceScanRequest: FaceScanRequest? = null,
+    val faceScanVerifying: Boolean = false,
+    val faceScanError: String? = null,
     val isMapExpanded: Boolean = false,
+    val markingStudentIds: Set<Int> = emptySet(),
+    val pendingStudentMark: PendingStudentMark? = null,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val errorMessage: String? = null,
@@ -697,7 +707,8 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     val slips = if (!bundle.isCachedOffline) repo.fetchSalarySlips() else _uiState.value.salarySlips
                     val notices = if (!bundle.isCachedOffline) repo.fetchNotices() else _uiState.value.notices
                     val sessions = if (!bundle.isCachedOffline) repo.fetchSessions() else _uiState.value.sessions
-                    val oneShot = repo.getOneShotCurrentGps(app)
+                    // Turn ON GPS only when an active shift/trip is running
+                    val oneShot = if (bundle.bus.tripActive) repo.getOneShotCurrentGps(app) else null
 
                     _uiState.update {
                         it.copy(
@@ -712,7 +723,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                             salarySlips = slips,
                             notices = notices,
                             sessions = sessions,
-                            currentOneShotGps = oneShot ?: it.currentOneShotGps,
+                            currentOneShotGps = if (bundle.bus.tripActive) (oneShot ?: it.currentOneShotGps) else null,
                             pendingOfflineActionCount = offlineStore.pendingActionCount()
                         )
                     }
@@ -831,23 +842,63 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startStudentFaceScan(student: StudentLookupItem) {
-        _uiState.update { it.copy(faceScanRequest = FaceScanRequest.StudentAssignScan(student), errorMessage = null) }
-    }
-
-    fun dismissFaceScan() {
-        _uiState.update { it.copy(faceScanRequest = null) }
-    }
-
-    fun completeFaceScanVerified() {
-        val req = _uiState.value.faceScanRequest ?: return
-        _uiState.update { it.copy(faceScanRequest = null) }
-        when (req) {
-            is FaceScanRequest.DriverShiftStart -> startTrip(req.tripType, faceVerified = true)
-            is FaceScanRequest.StudentAssignScan -> openLocationEditor(req.student)
+        _uiState.update {
+            it.copy(faceScanRequest = FaceScanRequest.StudentAssignScan(student), faceScanError = null, faceScanVerifying = false, errorMessage = null)
         }
     }
 
-    fun startTrip(tripType: String = "morning_pickup", faceVerified: Boolean = false) {
+    fun dismissFaceScan() {
+        _uiState.update { it.copy(faceScanRequest = null, faceScanVerifying = false, faceScanError = null) }
+    }
+
+    fun clearFaceScanError() {
+        _uiState.update { it.copy(faceScanError = null) }
+    }
+
+    fun submitCapturedFaceForVerification(jpegBytes: ByteArray) {
+        val req = _uiState.value.faceScanRequest ?: return
+        if (_uiState.value.faceScanVerifying) return
+        val bus = _uiState.value.dashboard.bus
+
+        if (_uiState.value.session.isDemoMode) {
+            _uiState.update { it.copy(faceScanRequest = null, faceScanVerifying = false, faceScanError = null) }
+            when (req) {
+                is FaceScanRequest.DriverShiftStart -> startTrip(req.tripType, faceVerificationToken = "demo_token")
+                is FaceScanRequest.StudentAssignScan -> openLocationEditor(req.student)
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(faceScanVerifying = true, faceScanError = null) }
+            when (req) {
+                is FaceScanRequest.DriverShiftStart -> {
+                    when (val r = repo.verifyDriverFace(bus.id, jpegBytes)) {
+                        is ApiResult.Failure -> {
+                            _uiState.update { it.copy(faceScanVerifying = false, faceScanError = r.message) }
+                        }
+                        is ApiResult.Success -> {
+                            _uiState.update { it.copy(faceScanRequest = null, faceScanVerifying = false, faceScanError = null) }
+                            startTrip(req.tripType, faceVerificationToken = r.data)
+                        }
+                    }
+                }
+                is FaceScanRequest.StudentAssignScan -> {
+                    when (val r = repo.verifyStudentFace(bus.id, req.student.studentId, jpegBytes)) {
+                        is ApiResult.Failure -> {
+                            _uiState.update { it.copy(faceScanVerifying = false, faceScanError = r.message) }
+                        }
+                        is ApiResult.Success -> {
+                            _uiState.update { it.copy(faceScanRequest = null, faceScanVerifying = false, faceScanError = null) }
+                            openLocationEditor(req.student)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun startTrip(tripType: String = "morning_pickup", faceVerificationToken: String = "") {
         val bus = _uiState.value.dashboard.bus
         if (bus.id <= 0) {
             _uiState.update { it.copy(errorMessage = "No bus assigned to your driver account.") }
@@ -869,7 +920,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val r = repo.startTrip(bus.id, tripType, faceVerified = faceVerified)) {
+            when (val r = repo.startTrip(bus.id, tripType, faceVerificationToken = faceVerificationToken)) {
                 is ApiResult.Failure -> _uiState.update { it.copy(isLoading = false, errorMessage = r.message) }
                 is ApiResult.Success -> {
                     DriverLocationService.startTracking(
@@ -934,9 +985,11 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     dashboard = it.dashboard.copy(
-                        bus = it.dashboard.bus.copy(tripActive = false, activeTripId = 0, tripStatus = if (atSchool) "at_school" else "idle"),
+                        bus = it.dashboard.bus.copy(tripActive = false, activeTripId = 0, currentLat = null, currentLng = null, tripStatus = if (atSchool) "at_school" else "idle"),
                         todayTripStatus = if (atSchool) "at_school" else "idle"
                     ),
+                    currentOneShotGps = null,
+                    roadRoute = null,
                     actionMessage = "Demo trip ended · GPS stopped"
                 )
             }
@@ -952,9 +1005,11 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isLoading = false,
                             dashboard = it.dashboard.copy(
-                                bus = it.dashboard.bus.copy(tripActive = false, activeTripId = 0, tripStatus = if (atSchool) "at_school" else "idle"),
+                                bus = it.dashboard.bus.copy(tripActive = false, activeTripId = 0, currentLat = null, currentLng = null, tripStatus = if (atSchool) "at_school" else "idle"),
                                 todayTripStatus = if (atSchool) "at_school" else "idle"
                             ),
+                            currentOneShotGps = null,
+                            roadRoute = null,
                             actionMessage = r.data
                         )
                     }
@@ -997,8 +1052,42 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun requestStudentMarkConfirmation(student: AssignedStudentItem, actionType: String) {
+        if (student.studentId in _uiState.value.markingStudentIds) return
+        if (actionType == "pickup_ok" && student.pickupStatus == "boarded") {
+            _uiState.update { it.copy(actionMessage = "${student.fullName} is already marked Present today.") }
+            return
+        }
+        if (actionType == "drop_ok" && student.dropStatus == "dropped") {
+            _uiState.update { it.copy(actionMessage = "${student.fullName} is already marked Dropped today.") }
+            return
+        }
+        if (actionType == "missing_student" && (student.pickupStatus == "absent" || student.boardingStatus == "missing")) {
+            _uiState.update { it.copy(actionMessage = "${student.fullName} is already marked Absent today.") }
+            return
+        }
+        val label = when (actionType) {
+            "pickup_ok" -> "Present"
+            "drop_ok" -> "Dropped"
+            else -> "Absent"
+        }
+        _uiState.update { it.copy(pendingStudentMark = PendingStudentMark(student, actionType, label)) }
+    }
+
+    fun dismissStudentMarkConfirmation() {
+        _uiState.update { it.copy(pendingStudentMark = null) }
+    }
+
+    fun confirmPendingStudentMark() {
+        val pending = _uiState.value.pendingStudentMark ?: return
+        _uiState.update { it.copy(pendingStudentMark = null) }
+        markStudentSafety(pending.student, pending.actionType)
+    }
+
     fun markStudentSafety(student: AssignedStudentItem, actionType: String, note: String = "") {
         val bus = _uiState.value.dashboard.bus
+        if (student.studentId in _uiState.value.markingStudentIds) return
+
         // Duplicate prevention guard locally
         if (actionType == "pickup_ok" && student.pickupStatus == "boarded") {
             _uiState.update { it.copy(actionMessage = "${student.fullName} is already marked Boarded today.") }
@@ -1026,31 +1115,39 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                             it.copy(boardingStatus = mappedBoarding, pickupStatus = nextPickup, dropStatus = nextDrop)
                         } else it
                     },
-                    actionMessage = "Demo: ${student.fullName} updated ($mappedBoarding)"
+                    actionMessage = "Demo: ${student.fullName} marked ($mappedBoarding)"
                 )
             }
             return
         }
         val pos = gpsTelemetry.value
+        _uiState.update { it.copy(markingStudentIds = it.markingStudentIds + student.studentId) }
         viewModelScope.launch {
-            when (val r = repo.triggerSafetyAction(bus.id, student.studentId, actionType, note, pos.lastLat, pos.lastLng, student.stopId)) {
-                is ApiResult.Failure -> _uiState.update { it.copy(errorMessage = r.message) }
-                is ApiResult.Success -> {
-                    _uiState.update { s ->
-                        s.copy(
-                            students = s.students.map {
-                                if (it.studentId == student.studentId) {
-                                    it.copy(boardingStatus = mappedBoarding, pickupStatus = nextPickup, dropStatus = nextDrop)
-                                } else it
-                            },
-                            pendingOfflineActionCount = offlineStore.pendingActionCount(),
-                            actionMessage = r.data
-                        )
+            try {
+                when (val r = repo.triggerSafetyAction(bus.id, student.studentId, actionType, note, pos.lastLat, pos.lastLng, student.stopId)) {
+                    is ApiResult.Failure -> _uiState.update {
+                        it.copy(markingStudentIds = it.markingStudentIds - student.studentId, errorMessage = r.message)
                     }
-                    if (!r.data.contains("offline", ignoreCase = true)) {
-                        refreshAll()
+                    is ApiResult.Success -> {
+                        _uiState.update { s ->
+                            s.copy(
+                                markingStudentIds = s.markingStudentIds - student.studentId,
+                                students = s.students.map {
+                                    if (it.studentId == student.studentId) {
+                                        it.copy(boardingStatus = mappedBoarding, pickupStatus = nextPickup, dropStatus = nextDrop)
+                                    } else it
+                                },
+                                pendingOfflineActionCount = offlineStore.pendingActionCount(),
+                                actionMessage = r.data
+                            )
+                        }
+                        if (!r.data.contains("offline", ignoreCase = true)) {
+                            refreshAll()
+                        }
                     }
                 }
+            } finally {
+                _uiState.update { it.copy(markingStudentIds = it.markingStudentIds - student.studentId) }
             }
         }
     }

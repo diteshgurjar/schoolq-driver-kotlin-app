@@ -2,6 +2,8 @@ package com.educore.driver.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,10 +38,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Cameraswitch
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.NoPhotography
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -71,14 +76,14 @@ import com.educore.ui.theme.EduColors
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
-import kotlinx.coroutines.delay
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Full-screen non-scrollable CameraX + ML Kit Face Verification Screen.
- * Supports:
- * - Driver Identity Scan (front camera) before starting Morning/Evening Shift
- * - Student Identity Scan (switchable front/rear camera) during Bus/Route Assignment
+ * Captures an actual live JPEG selfie when ML Kit detects a centered face and submits
+ * those bytes to PHP server verification (`verify_driver_face` / `verify_student_face`).
  */
 @OptIn(ExperimentalGetImage::class)
 @Composable
@@ -88,7 +93,10 @@ fun FaceScannerScreen(
     subjectName: String,
     subjectPhotoUrl: String = "",
     defaultFrontCamera: Boolean = true,
-    onVerified: () -> Unit,
+    isServerVerifying: Boolean = false,
+    serverError: String? = null,
+    onCaptureAndVerify: (jpegBytes: ByteArray) -> Unit,
+    onClearError: () -> Unit = {},
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
@@ -118,11 +126,12 @@ fun FaceScannerScreen(
     var faceDetected by remember { mutableStateOf(false) }
     var stableFrames by remember { mutableIntStateOf(0) }
     var scanProgress by remember { mutableFloatStateOf(0f) }
-    var isCompleted by remember { mutableStateOf(false) }
+    var submittedForVerify by remember { mutableStateOf(false) }
+    val latestBitmapRef = remember { AtomicReference<Bitmap?>(null) }
 
     val animatedProgress by animateFloatAsState(
         targetValue = scanProgress,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 200),
         label = "faceProgress"
     )
 
@@ -140,17 +149,31 @@ fun FaceScannerScreen(
         onDispose {
             runCatching { detector.close() }
             runCatching { analyzerExecutor.shutdown() }
+            latestBitmapRef.getAndSet(null)?.recycle()
         }
     }
 
-    // Complete cleanly once 6 consecutive live face frames are confirmed
-    LaunchedEffect(stableFrames) {
-        if (stableFrames >= 6 && !isCompleted) {
-            isCompleted = true
-            scanProgress = 1f
-            delay(450L)
-            onVerified()
+    fun triggerCaptureSubmission() {
+        if (submittedForVerify || isServerVerifying) return
+        val bmp = latestBitmapRef.get() ?: return
+        val jpeg = encodeBitmapToJpeg(bmp) ?: return
+        submittedForVerify = true
+        scanProgress = 1f
+        onCaptureAndVerify(jpeg)
+    }
+
+    // Automatically submit live capture once 5 stable face frames are seen (unless showing an error waiting for Retry)
+    LaunchedEffect(stableFrames, serverError, isServerVerifying) {
+        if (stableFrames >= 5 && !submittedForVerify && !isServerVerifying && serverError.isNullOrBlank()) {
+            triggerCaptureSubmission()
         }
+    }
+
+    fun retryScan() {
+        onClearError()
+        submittedForVerify = false
+        stableFrames = 0
+        scanProgress = 0f
     }
 
     Box(
@@ -191,8 +214,7 @@ fun FaceScannerScreen(
                 IconButton(
                     onClick = {
                         useFrontCamera = !useFrontCamera
-                        stableFrames = 0
-                        scanProgress = 0f
+                        retryScan()
                     },
                     modifier = Modifier
                         .size(40.dp)
@@ -221,18 +243,13 @@ fun FaceScannerScreen(
                         contentColor = Color.White
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = subjectName,
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
-                    )
+                    Text(subjectName, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 }
             }
 
-            // Circular Camera Preview + Animated Face Detection Ring
+            // Circular Camera Preview + Animated Ring
             Box(
-                modifier = Modifier.size(260.dp),
+                modifier = Modifier.size(256.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -244,7 +261,12 @@ fun FaceScannerScreen(
                         style = Stroke(width = 14f, cap = StrokeCap.Round)
                     )
                     drawArc(
-                        color = if (isCompleted) Color(0xFF22C55E) else if (faceDetected) Color(0xFF38BDF8) else Color(0xFFF59E0B),
+                        color = when {
+                            !serverError.isNullOrBlank() -> EduColors.Error
+                            isServerVerifying -> Color(0xFF22C55E)
+                            faceDetected -> Color(0xFF38BDF8)
+                            else -> Color(0xFFF59E0B)
+                        },
                         startAngle = -90f,
                         sweepAngle = (animatedProgress * 360f).coerceIn(0f, 360f),
                         useCenter = false,
@@ -254,38 +276,22 @@ fun FaceScannerScreen(
 
                 Box(
                     modifier = Modifier
-                        .size(236.dp)
+                        .size(232.dp)
                         .clip(CircleShape)
                         .background(Color(0xFF0A192F)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (!hasCameraPerm) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(16.dp)
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
                             Icon(Icons.Outlined.Face, null, tint = Color.White, modifier = Modifier.size(44.dp))
                             Spacer(Modifier.height(8.dp))
-                            Text(
-                                "Camera permission required for face scan",
-                                color = Color.White,
-                                fontSize = 12.5.sp,
-                                textAlign = TextAlign.Center
-                            )
+                            Text("Camera permission required for face scan", color = Color.White, fontSize = 12.5.sp, textAlign = TextAlign.Center)
                         }
                     } else if (!hasHardwareCamera) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(16.dp)
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
                             Icon(Icons.Outlined.NoPhotography, null, tint = EduColors.Warning, modifier = Modifier.size(44.dp))
                             Spacer(Modifier.height(8.dp))
-                            Text(
-                                "No camera detected on this device",
-                                color = Color.White,
-                                fontSize = 12.5.sp,
-                                textAlign = TextAlign.Center
-                            )
+                            Text("No camera detected on this device", color = Color.White, fontSize = 12.5.sp, textAlign = TextAlign.Center)
                         }
                     } else {
                         AndroidView(
@@ -311,21 +317,29 @@ fun FaceScannerScreen(
                                         .build()
                                     analysis.setAnalyzer(analyzerExecutor) { imageProxy ->
                                         val mediaImage = imageProxy.image
-                                        if (mediaImage != null && !isCompleted) {
-                                            val input = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+                                        if (mediaImage != null && !submittedForVerify && !isServerVerifying) {
+                                            val rot = imageProxy.imageInfo.rotationDegrees
+                                            val input = InputImage.fromMediaImage(mediaImage, rot)
                                             detector.process(input)
                                                 .addOnSuccessListener { faces ->
                                                     val validFace = faces.firstOrNull {
-                                                        it.boundingBox.width() > 60 && it.boundingBox.height() > 60
+                                                        it.boundingBox.width() > 65 && it.boundingBox.height() > 65
                                                     }
                                                     if (validFace != null) {
+                                                        runCatching {
+                                                            val rawBmp = imageProxy.toBitmap()
+                                                            val upright = rotateBitmap(rawBmp, rot.toFloat(), mirror = useFrontCamera)
+                                                            if (upright !== rawBmp) rawBmp.recycle()
+                                                            val prev = latestBitmapRef.getAndSet(upright)
+                                                            if (prev != null && prev !== upright) prev.recycle()
+                                                        }
                                                         faceDetected = true
-                                                        stableFrames = (stableFrames + 1).coerceAtMost(6)
-                                                        scanProgress = (stableFrames / 6f).coerceIn(0.15f, 1f)
+                                                        stableFrames = (stableFrames + 1).coerceAtMost(5)
+                                                        scanProgress = (stableFrames / 5f).coerceIn(0.2f, 1f)
                                                     } else {
                                                         faceDetected = false
                                                         stableFrames = (stableFrames - 1).coerceAtLeast(0)
-                                                        scanProgress = (stableFrames / 6f).coerceIn(0f, 1f)
+                                                        scanProgress = (stableFrames / 5f).coerceIn(0f, 1f)
                                                     }
                                                 }
                                                 .addOnCompleteListener { imageProxy.close() }
@@ -339,12 +353,10 @@ fun FaceScannerScreen(
                                     } else {
                                         CameraSelector.DEFAULT_BACK_CAMERA
                                     }
-
                                     runCatching {
                                         cameraProvider.unbindAll()
                                         cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
                                     }.onFailure {
-                                        // Fallback cleanly if device only has one camera
                                         runCatching {
                                             cameraProvider.unbindAll()
                                             cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
@@ -357,77 +369,133 @@ fun FaceScannerScreen(
                 }
             }
 
-            // Live Detection Status Badge + Action Button
+            // Server Verification Status / Error & Action Buttons
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val hasError = !serverError.isNullOrBlank()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isCompleted) Color(0xFF065F46) else if (faceDetected) Color(0xFF1E3A8A) else Color.White.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, if (isCompleted) EduColors.Success else Color.White.copy(alpha = 0.18f))
+                    color = when {
+                        hasError -> Color(0xFF7F1D1D)
+                        isServerVerifying -> Color(0xFF065F46)
+                        faceDetected -> Color(0xFF1E3A8A)
+                        else -> Color.White.copy(alpha = 0.1f)
+                    },
+                    border = BorderStroke(1.dp, if (hasError) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.18f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            if (isCompleted) Icons.Outlined.CheckCircle else Icons.Outlined.Face,
-                            contentDescription = null,
-                            tint = if (isCompleted) Color(0xFF4ADE80) else Color(0xFF93C5FD),
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (isServerVerifying) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                when {
+                                    hasError -> Icons.Outlined.ErrorOutline
+                                    faceDetected -> Icons.Outlined.CheckCircle
+                                    else -> Icons.Outlined.Face
+                                },
+                                contentDescription = null,
+                                tint = when {
+                                    hasError -> Color(0xFFFECACA)
+                                    faceDetected -> Color(0xFF4ADE80)
+                                    else -> Color(0xFF93C5FD)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when {
                                 !hasCameraPerm -> "Tap button below to grant Camera permission"
-                                isCompleted -> "Face Verified Successfully!"
-                                faceDetected -> "Face Detected · Hold steady (${(animatedProgress * 100).toInt()}%)"
-                                else -> "Align face clearly inside the green circle"
+                                hasError -> serverError!!
+                                isServerVerifying -> "Matching face with School ERP server..."
+                                faceDetected -> "Face Detected · Verifying (${(animatedProgress * 100).toInt()}%)"
+                                else -> "Align your face inside the circle"
                             },
                             color = Color.White,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
-                if (!hasCameraPerm) {
-                    Button(
-                        onClick = { camPermLauncher.launch(Manifest.permission.CAMERA) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
-                    ) {
-                        Text("Allow Camera Permission", fontWeight = FontWeight.Bold)
+                when {
+                    !hasCameraPerm -> {
+                        Button(
+                            onClick = { camPermLauncher.launch(Manifest.permission.CAMERA) },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
+                        ) {
+                            Text("Allow Camera Permission", fontWeight = FontWeight.Bold)
+                        }
                     }
-                } else {
-                    Button(
-                        onClick = { if (isCompleted || faceDetected) onVerified() },
-                        enabled = faceDetected || isCompleted,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EduColors.Success,
-                            disabledContainerColor = Color.White.copy(alpha = 0.18f)
-                        )
-                    ) {
-                        Text(
-                            text = if (isCompleted) "Verified · Proceeding..." else if (faceDetected) "Confirm Face Verification" else "Detecting Face...",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                    hasError -> {
+                        Button(
+                            onClick = { retryScan() },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
+                        ) {
+                            Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry Face Scan", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = { triggerCaptureSubmission() },
+                            enabled = faceDetected && !isServerVerifying && !submittedForVerify,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EduColors.Success,
+                                disabledContainerColor = Color.White.copy(alpha = 0.18f)
+                            )
+                        ) {
+                            Text(
+                                text = when {
+                                    isServerVerifying -> "Verifying with Backend..."
+                                    faceDetected -> "Verify Face & Start Shift"
+                                    else -> "Waiting for Clear Face..."
+                                },
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun rotateBitmap(source: Bitmap, degrees: Float, mirror: Boolean): Bitmap {
+    if (degrees == 0f && !mirror) return source
+    val matrix = Matrix()
+    if (degrees != 0f) matrix.postRotate(degrees)
+    if (mirror) matrix.postScale(-1f, 1f, source.width / 2f, source.height / 2f)
+    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+}
+
+private fun encodeBitmapToJpeg(bitmap: Bitmap): ByteArray? {
+    return runCatching {
+        val maxSide = 600
+        val scale = minOf(maxSide.toFloat() / bitmap.width.coerceAtLeast(1), maxSide.toFloat() / bitmap.height.coerceAtLeast(1), 1f)
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+        } else bitmap
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        if (scaled !== bitmap) scaled.recycle()
+        out.toByteArray()
+    }.getOrNull()
 }

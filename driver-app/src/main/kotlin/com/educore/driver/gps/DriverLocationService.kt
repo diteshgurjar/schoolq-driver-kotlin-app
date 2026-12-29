@@ -518,7 +518,12 @@ class DriverLocationService : Service() {
         runCatching {
             val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val pi = recoveryPendingIntent()
-            am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 1_500L, pi)
+            val triggerAt = SystemClock.elapsedRealtime() + 1_500L
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
         }
     }
 

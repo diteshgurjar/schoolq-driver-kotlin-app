@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
                     return@BackHandler
                 }
                 when {
+                    state.pendingStudentMark != null -> vm.dismissStudentMarkConfirmation()
                     state.showEndTripDialog -> vm.dismissEndTripConfirmation()
                     state.showLogoutBlockedDialog -> vm.dismissLogoutBlockedDialog()
                     vm.handleBackPress() -> Unit

@@ -3,8 +3,10 @@ package com.educore.driver
 import com.educore.driver.ui.DriverTab
 import com.educore.driver.ui.DriverViewModel
 import com.educore.driver.ui.ShiftPeriod
+import com.educore.driver.ui.computeTripDurationLabel
 import com.educore.driver.ui.estimateEtaMinutes
 import com.educore.driver.ui.formatDistanceText
+import com.educore.driver.ui.formatTripClockTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,5 +41,12 @@ class DriverUiHelpersTest {
         assertEquals(0, estimateEtaMinutes(null, 30.0))
         assertEquals(1, estimateEtaMinutes(450.0, 30.0))
         assertEquals(6, estimateEtaMinutes(3000.0, 30.0))
+    }
+
+    @Test
+    fun `trip history clock formatting and duration calculation are accurate`() {
+        assertEquals("07:15 AM · 29 Dec", formatTripClockTime("2026-12-29 07:15:00"))
+        assertEquals("50 min", computeTripDurationLabel("2026-12-29 07:15:00", "2026-12-29 08:05:00", 0))
+        assertEquals("1h 15m", computeTripDurationLabel("2026-12-29 07:00:00", "2026-12-29 08:15:00", 75))
     }
 }

@@ -375,11 +375,52 @@ class DriverRepository(
         }
     }
 
-    suspend fun startTrip(busId: Int, tripType: String, faceVerified: Boolean = false): ApiResult<Int> {
+    suspend fun verifyDriverFace(busId: Int, jpegBytes: ByteArray): ApiResult<String> {
+        return when (
+            val r = api.postMultipart(
+                endpointPath = "driver.php?action=verify_driver_face",
+                fields = mapOf("bus_id" to busId.toString()),
+                fileField = "face_image",
+                fileName = "driver_face.jpg",
+                fileBytes = jpegBytes,
+                mimeType = "image/jpeg"
+            )
+        ) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> {
+                val token = r.data.optStr("face_verification_token")
+                if (token.isBlank()) ApiResult.Failure("Server did not return verification token.")
+                else ApiResult.Success(token)
+            }
+        }
+    }
+
+    suspend fun verifyStudentFace(busId: Int, studentId: Int, jpegBytes: ByteArray): ApiResult<String> {
+        return when (
+            val r = api.postMultipart(
+                endpointPath = "driver.php?action=verify_student_face",
+                fields = mapOf("bus_id" to busId.toString(), "student_id" to studentId.toString()),
+                fileField = "face_image",
+                fileName = "student_face.jpg",
+                fileBytes = jpegBytes,
+                mimeType = "image/jpeg"
+            )
+        ) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> {
+                val token = r.data.optStr("face_verification_token")
+                if (token.isBlank()) ApiResult.Failure("Server did not verify student face.")
+                else ApiResult.Success(token)
+            }
+        }
+    }
+
+    suspend fun startTrip(busId: Int, tripType: String, faceVerificationToken: String = ""): ApiResult<Int> {
         val payload = JSONObject()
             .put("bus_id", busId)
             .put("trip_type", tripType)
-            .put("face_verified", faceVerified)
+            .put("face_verified", faceVerificationToken.isNotBlank())
+            .put("face_verification_token", faceVerificationToken)
         return when (val r = api.postJson("driver.php?action=start_trip", payload)) {
             is ApiResult.Failure -> r
             is ApiResult.Success -> ApiResult.Success(r.data.optIntSafe("trip_id", 1))
