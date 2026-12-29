@@ -191,6 +191,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     private val repo = DriverRepository(apiClient, tokenStore, offlineStore)
+    private val faceEngine = FaceDescriptorEngine(app)
 
     private val _uiState = MutableStateFlow(
         DriverUiState(
@@ -782,6 +783,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun ensureCurrentGpsAndRoute(explicitStop: RouteStopItem? = null) {
+        if (!_uiState.value.dashboard.bus.tripActive) return
         viewModelScope.launch {
             val tele = gpsTelemetry.value
             val busPos = if (tele.lastLat != null && tele.lastLng != null) {
@@ -838,10 +840,19 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(errorMessage = "Morning shift is only available before 12:00 PM.") }
             return
         }
-        _uiState.update { it.copy(faceScanRequest = FaceScanRequest.DriverShiftStart(tripType), errorMessage = null) }
+        viewModelScope.launch { faceEngine.ensureInitialized() }
+        _uiState.update {
+            it.copy(
+                faceScanRequest = FaceScanRequest.DriverShiftStart(tripType),
+                faceScanError = null,
+                faceScanVerifying = false,
+                errorMessage = null
+            )
+        }
     }
 
     fun startStudentFaceScan(student: StudentLookupItem) {
+        viewModelScope.launch { faceEngine.ensureInitialized() }
         _uiState.update {
             it.copy(faceScanRequest = FaceScanRequest.StudentAssignScan(student), faceScanError = null, faceScanVerifying = false, errorMessage = null)
         }
@@ -871,9 +882,40 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             _uiState.update { it.copy(faceScanVerifying = true, faceScanError = null) }
+            val liveVec = faceEngine.extractDescriptorFromJpegBytes(jpegBytes)
+            if (liveVec == null) {
+                _uiState.update {
+                    it.copy(
+                        faceScanVerifying = false,
+                        faceScanError = "Could not extract facial landmarks cleanly. Face camera straight in bright light and retry."
+                    )
+                }
+                return@launch
+            }
+
             when (req) {
                 is FaceScanRequest.DriverShiftStart -> {
-                    when (val r = repo.verifyDriverFace(bus.id, jpegBytes)) {
+                    val profileRes = repo.fetchDriverFaceProfile()
+                    val profile = (profileRes as? ApiResult.Success)?.data
+                    if (profile != null && !profile.hasAnyFaceSource) {
+                        _uiState.update {
+                            it.copy(
+                                faceScanVerifying = false,
+                                faceScanError = "Driver face not enrolled in Attendance System! Ask School Admin to enroll your AI Face or upload Staff Photo."
+                            )
+                        }
+                        return@launch
+                    }
+
+                    var refVec: List<Double>? = null
+                    if (profile != null && !profile.enrolledDescriptor && profile.referencePhotoUrl.isNotBlank()) {
+                        val refBytes = repo.downloadPhotoBytes(profile.referencePhotoUrl)
+                        if (refBytes != null) {
+                            refVec = faceEngine.extractDescriptorFromJpegBytes(refBytes)
+                        }
+                    }
+
+                    when (val r = repo.verifyDriverFace(bus.id, liveVec, refVec)) {
                         is ApiResult.Failure -> {
                             _uiState.update { it.copy(faceScanVerifying = false, faceScanError = r.message) }
                         }
@@ -884,7 +926,15 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 is FaceScanRequest.StudentAssignScan -> {
-                    when (val r = repo.verifyStudentFace(bus.id, req.student.studentId, jpegBytes)) {
+                    var refVec: List<Double>? = null
+                    if (req.student.photoUrl.isNotBlank()) {
+                        val refBytes = repo.downloadPhotoBytes(req.student.photoUrl)
+                        if (refBytes != null) {
+                            refVec = faceEngine.extractDescriptorFromJpegBytes(refBytes)
+                        }
+                    }
+                    val snapUri = "data:image/jpeg;base64," + android.util.Base64.encodeToString(jpegBytes, android.util.Base64.NO_WRAP)
+                    when (val r = repo.verifyStudentFace(bus.id, req.student.studentId, liveVec, refVec, snapUri)) {
                         is ApiResult.Failure -> {
                             _uiState.update { it.copy(faceScanVerifying = false, faceScanError = r.message) }
                         }
@@ -1567,6 +1617,11 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                 notices = listOf(NoticeItem(1, "Fog Advisory", "Maintain speed below 40 km/h before 8:00 AM.", "staff", "Today 06:30 AM"))
             )
         }
+    }
+
+    override fun onCleared() {
+        faceEngine.destroy()
+        super.onCleared()
     }
 
     companion object {

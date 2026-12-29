@@ -375,17 +375,49 @@ class DriverRepository(
         }
     }
 
-    suspend fun verifyDriverFace(busId: Int, jpegBytes: ByteArray): ApiResult<String> {
-        return when (
-            val r = api.postMultipart(
-                endpointPath = "driver.php?action=verify_driver_face",
-                fields = mapOf("bus_id" to busId.toString()),
-                fileField = "face_image",
-                fileName = "driver_face.jpg",
-                fileBytes = jpegBytes,
-                mimeType = "image/jpeg"
-            )
-        ) {
+    suspend fun fetchDriverFaceProfile(): ApiResult<DriverFaceProfileStatus> {
+        return when (val r = api.getJson("driver.php?action=driver_face_profile")) {
+            is ApiResult.Failure -> r
+            is ApiResult.Success -> {
+                val d = r.data
+                ApiResult.Success(
+                    DriverFaceProfileStatus(
+                        staffId = d.optIntSafe("staff_id"),
+                        enrolledDescriptor = d.optBoolSafe("enrolled_descriptor"),
+                        referencePhotoUrl = d.optStr("reference_photo_url"),
+                        hasAnyFaceSource = d.optBoolSafe("has_any_face_source")
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun downloadPhotoBytes(url: String): ByteArray? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (url.isBlank() || !url.startsWith("http")) return@withContext null
+        runCatching {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 6000
+            conn.readTimeout = 8000
+            conn.doInput = true
+            conn.connect()
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.use { it.readBytes() }
+            } else null
+        }.getOrNull()
+    }
+
+    suspend fun verifyDriverFace(
+        busId: Int,
+        liveDescriptor: List<Double>,
+        referenceDescriptor: List<Double>? = null
+    ): ApiResult<String> {
+        val body = JSONObject()
+            .put("bus_id", busId)
+            .put("descriptor", JSONArray(liveDescriptor))
+        if (referenceDescriptor != null && referenceDescriptor.size == 128) {
+            body.put("reference_descriptor", JSONArray(referenceDescriptor))
+        }
+        return when (val r = api.postJson("driver.php?action=verify_driver_face", body)) {
             is ApiResult.Failure -> r
             is ApiResult.Success -> {
                 val token = r.data.optStr("face_verification_token")
@@ -395,17 +427,24 @@ class DriverRepository(
         }
     }
 
-    suspend fun verifyStudentFace(busId: Int, studentId: Int, jpegBytes: ByteArray): ApiResult<String> {
-        return when (
-            val r = api.postMultipart(
-                endpointPath = "driver.php?action=verify_student_face",
-                fields = mapOf("bus_id" to busId.toString(), "student_id" to studentId.toString()),
-                fileField = "face_image",
-                fileName = "student_face.jpg",
-                fileBytes = jpegBytes,
-                mimeType = "image/jpeg"
-            )
-        ) {
+    suspend fun verifyStudentFace(
+        busId: Int,
+        studentId: Int,
+        liveDescriptor: List<Double>,
+        referenceDescriptor: List<Double>? = null,
+        snapshotDataUri: String? = null
+    ): ApiResult<String> {
+        val body = JSONObject()
+            .put("bus_id", busId)
+            .put("student_id", studentId)
+            .put("descriptor", JSONArray(liveDescriptor))
+        if (referenceDescriptor != null && referenceDescriptor.size == 128) {
+            body.put("reference_descriptor", JSONArray(referenceDescriptor))
+        }
+        if (!snapshotDataUri.isNullOrBlank()) {
+            body.put("snapshot_data", snapshotDataUri)
+        }
+        return when (val r = api.postJson("driver.php?action=verify_student_face", body)) {
             is ApiResult.Failure -> r
             is ApiResult.Success -> {
                 val token = r.data.optStr("face_verification_token")

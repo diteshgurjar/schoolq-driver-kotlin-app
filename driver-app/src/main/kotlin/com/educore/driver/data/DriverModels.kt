@@ -176,6 +176,13 @@ data class OtpDispatchResult(
     val message: String
 )
 
+data class DriverFaceProfileStatus(
+    val staffId: Int = 0,
+    val enrolledDescriptor: Boolean = false,
+    val referencePhotoUrl: String = "",
+    val hasAnyFaceSource: Boolean = false
+)
+
 data class DriverDashboardBundle(
     val bus: AssignedBusInfo = AssignedBusInfo(),
     val driver: DriverProfileInfo = DriverProfileInfo(),
