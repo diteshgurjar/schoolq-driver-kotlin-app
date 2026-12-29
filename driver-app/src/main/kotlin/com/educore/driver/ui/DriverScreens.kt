@@ -103,6 +103,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -113,6 +114,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.educore.driver.data.AssignedStudentItem
@@ -136,44 +138,49 @@ fun DriverRootScreen(
 ) {
     val state by vm.uiState.collectAsState()
     val gps by vm.gpsTelemetry.collectAsState()
-
-    // Full-screen Biometric Face Verification Gateway (Driver Shift Start OR Student Bus Assignment)
     val activeScan = state.faceScanRequest
-    if (activeScan != null) {
-        when (activeScan) {
-            is FaceScanRequest.DriverShiftStart -> {
-                val shiftLabel = if (activeScan.tripType == "afternoon_drop") "Evening Shift" else "Morning Shift"
-                FaceScannerScreen(
-                    title = "Driver Identity Scan",
-                    subtitle = "Verify your face to start $shiftLabel",
-                    subjectName = state.dashboard.driver.fullName.ifBlank { state.session.user.fullName },
-                    subjectPhotoUrl = state.dashboard.driver.photoUrl.ifBlank { state.session.user.avatarUrl },
-                    defaultFrontCamera = true,
-                    isServerVerifying = state.faceScanVerifying,
-                    serverError = state.faceScanError,
-                    onCaptureAndVerify = vm::submitCapturedFaceForVerification,
-                    onClearError = vm::clearFaceScanError,
-                    onCancel = vm::dismissFaceScan
-                )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Keep hardware-accelerated WebGL WebView mounted (1dp @ 1% alpha) across Dashboard & Scanner
+        AndroidView(
+            modifier = Modifier.size(1.dp).alpha(0.01f),
+            factory = { ctx -> vm.obtainFaceEngineView(ctx) }
+        )
+
+        if (activeScan != null) {
+            when (activeScan) {
+                is FaceScanRequest.DriverShiftStart -> {
+                    val shiftLabel = if (activeScan.tripType == "afternoon_drop") "Evening Shift" else "Morning Shift"
+                    FaceScannerScreen(
+                        title = "Driver Identity Scan",
+                        subtitle = "Verify your face to start $shiftLabel",
+                        subjectName = state.dashboard.driver.fullName.ifBlank { state.session.user.fullName },
+                        subjectPhotoUrl = state.dashboard.driver.photoUrl.ifBlank { state.session.user.avatarUrl },
+                        defaultFrontCamera = true,
+                        isServerVerifying = state.faceScanVerifying,
+                        serverError = state.faceScanError,
+                        onCaptureAndVerify = vm::submitCapturedFaceForVerification,
+                        onClearError = vm::clearFaceScanError,
+                        onCancel = vm::dismissFaceScan
+                    )
+                }
+                is FaceScanRequest.StudentAssignScan -> {
+                    val stu = activeScan.student
+                    FaceScannerScreen(
+                        title = "Student Face Scan",
+                        subtitle = "Verify ${stu.fullName} before assigning stop",
+                        subjectName = "${stu.fullName} (${stu.className} ${stu.sectionName})",
+                        subjectPhotoUrl = stu.photoUrl,
+                        defaultFrontCamera = false,
+                        isServerVerifying = state.faceScanVerifying,
+                        serverError = state.faceScanError,
+                        onCaptureAndVerify = vm::submitCapturedFaceForVerification,
+                        onClearError = vm::clearFaceScanError,
+                        onCancel = vm::dismissFaceScan
+                    )
+                }
             }
-            is FaceScanRequest.StudentAssignScan -> {
-                val stu = activeScan.student
-                FaceScannerScreen(
-                    title = "Student Face Scan",
-                    subtitle = "Verify ${stu.fullName} before assigning stop",
-                    subjectName = "${stu.fullName} (${stu.className} ${stu.sectionName})",
-                    subjectPhotoUrl = stu.photoUrl,
-                    defaultFrontCamera = false,
-                    isServerVerifying = state.faceScanVerifying,
-                    serverError = state.faceScanError,
-                    onCaptureAndVerify = vm::submitCapturedFaceForVerification,
-                    onClearError = vm::clearFaceScanError,
-                    onCancel = vm::dismissFaceScan
-                )
-            }
-        }
-        return
-    }
+        } else {
 
     var showChangePwdDialog by remember { mutableStateOf(false) }
     var showExpensesModal by remember { mutableStateOf(false) }
@@ -497,6 +504,8 @@ fun DriverRootScreen(
         ModalBottomSheet(onDismissRequest = { showSessionsModal = false }) {
             SessionsModalContent(state = state)
         }
+    }
+    }
     }
 }
 

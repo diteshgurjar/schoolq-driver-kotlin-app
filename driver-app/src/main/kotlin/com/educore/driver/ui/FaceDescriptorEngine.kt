@@ -3,6 +3,7 @@ package com.educore.driver.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Base64
+import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -44,123 +45,143 @@ class FaceDescriptorEngine(private val appContext: Context) {
     @Volatile
     private var lastEngineError: String = ""
 
+    /**
+     * Returns a hardware-accelerated WebView suitable for mounting in a 1dp invisible Compose container
+     * so Chromium enables GPU WebGL shaders instead of slow software-only rendering.
+     */
+    fun acquireHostWebView(hostContext: Context): WebView {
+        val existing = webView
+        if (existing != null) return existing
+        val created = createConfiguredWebView(hostContext)
+        webView = created
+        return created
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(hostContext: Context): WebView {
+        if (initStarted) {
+            webView?.let { return it }
+        }
+        initStarted = true
+        lastEngineError = ""
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(appContext))
+            .build()
+
+        return WebView(hostContext).apply {
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            layout(0, 0, 512, 512)
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                cacheMode = WebSettings.LOAD_DEFAULT
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            }
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onEngineReady(ok: Boolean, errMsg: String) {
+                        if (!ok && errMsg.isNotBlank()) {
+                            lastEngineError = errMsg
+                        }
+                        if (!readyDeferred.isCompleted) readyDeferred.complete(ok)
+                    }
+
+                    @JavascriptInterface
+                    fun onDescriptorResult(callId: String, jsonArrayOrEmpty: String, errMsg: String) {
+                        val def = pendingCalls.remove(callId) ?: return
+                        if (jsonArrayOrEmpty.isBlank()) {
+                            val msg = errMsg.ifBlank {
+                                "No clear face detected in frame. Look straight into bright light and retry."
+                            }
+                            def.complete(FaceExtractOutcome.Failure(msg))
+                            return
+                        }
+                        val parsed = runCatching {
+                            val arr = JSONArray(jsonArrayOrEmpty)
+                            if (arr.length() == 128) List(128) { i -> arr.getDouble(i) } else null
+                        }.getOrNull()
+                        if (parsed != null) {
+                            def.complete(FaceExtractOutcome.Success(parsed))
+                        } else {
+                            def.complete(FaceExtractOutcome.Failure("Invalid 128-D face vector returned by scanner."))
+                        }
+                    }
+                },
+                "FaceBridge"
+            )
+            webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                    if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                        val txt = consoleMessage.message().orEmpty()
+                        if (txt.isNotBlank() && lastEngineError.isBlank()) {
+                            lastEngineError = txt.take(180)
+                        }
+                    }
+                    return super.onConsoleMessage(consoleMessage)
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    val url = request?.url ?: return null
+                    if (url.host != WebViewAssetLoader.DEFAULT_DOMAIN) {
+                        return super.shouldInterceptRequest(view, request)
+                    }
+                    val path = url.path.orEmpty()
+                    if (path == "/assets/faceapi/extractor.html") {
+                        return WebResourceResponse(
+                            "text/html",
+                            "UTF-8",
+                            200,
+                            "OK",
+                            mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store"),
+                            ByteArrayInputStream(EXTRACTOR_HTML.toByteArray(StandardCharsets.UTF_8))
+                        )
+                    }
+                    val assetResp = assetLoader.shouldInterceptRequest(url) ?: return null
+                    val forcedMime = when {
+                        path.endsWith(".js", ignoreCase = true) -> "application/javascript"
+                        path.endsWith(".json", ignoreCase = true) -> "application/json"
+                        path.endsWith(".bin", ignoreCase = true) -> "application/octet-stream"
+                        else -> assetResp.mimeType ?: "application/octet-stream"
+                    }
+                    val headers = HashMap(assetResp.responseHeaders ?: emptyMap())
+                    headers["Access-Control-Allow-Origin"] = "*"
+                    headers["Cache-Control"] = "no-store"
+                    return WebResourceResponse(
+                        forcedMime,
+                        assetResp.encoding ?: "UTF-8",
+                        assetResp.statusCode.takeIf { it > 0 } ?: 200,
+                        assetResp.reasonPhrase ?: "OK",
+                        headers,
+                        assetResp.data
+                    )
+                }
+            }
+            onResume()
+            resumeTimers()
+            loadUrl(EXTRACTOR_URL)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.Main) {
         if (readyDeferred.isCompleted) {
             val prev = readyDeferred.await()
             if (prev) return@withContext true
-            // Retry initialization once if an earlier startup failed transiently
             readyDeferred = CompletableDeferred()
             initStarted = false
             webView?.destroy()
             webView = null
         }
 
-        if (!initStarted) {
-            initStarted = true
-            lastEngineError = ""
-            val assetLoader = WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(appContext))
-                .build()
-
-            val wv = WebView(appContext.applicationContext).apply {
-                // Explicit bounds keep offscreen canvas & TensorFlow buffers non-zero
-                layout(0, 0, 512, 512)
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    cacheMode = WebSettings.LOAD_DEFAULT
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                }
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onEngineReady(ok: Boolean, errMsg: String) {
-                            if (!ok && errMsg.isNotBlank()) {
-                                lastEngineError = errMsg
-                            }
-                            if (!readyDeferred.isCompleted) readyDeferred.complete(ok)
-                        }
-
-                        @JavascriptInterface
-                        fun onDescriptorResult(callId: String, jsonArrayOrEmpty: String, errMsg: String) {
-                            val def = pendingCalls.remove(callId) ?: return
-                            if (jsonArrayOrEmpty.isBlank()) {
-                                val msg = errMsg.ifBlank {
-                                    "No clear face detected in frame. Look straight into bright light and retry."
-                                }
-                                def.complete(FaceExtractOutcome.Failure(msg))
-                                return
-                            }
-                            val parsed = runCatching {
-                                val arr = JSONArray(jsonArrayOrEmpty)
-                                if (arr.length() == 128) List(128) { i -> arr.getDouble(i) } else null
-                            }.getOrNull()
-                            if (parsed != null) {
-                                def.complete(FaceExtractOutcome.Success(parsed))
-                            } else {
-                                def.complete(FaceExtractOutcome.Failure("Invalid 128-D face vector returned by scanner."))
-                            }
-                        }
-                    },
-                    "FaceBridge"
-                )
-                webChromeClient = object : WebChromeClient() {
-                    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                        if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                            val txt = consoleMessage.message().orEmpty()
-                            if (txt.isNotBlank() && lastEngineError.isBlank()) {
-                                lastEngineError = txt.take(180)
-                            }
-                        }
-                        return super.onConsoleMessage(consoleMessage)
-                    }
-                }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse? {
-                        val url = request?.url ?: return null
-                        if (url.host != WebViewAssetLoader.DEFAULT_DOMAIN) {
-                            return super.shouldInterceptRequest(view, request)
-                        }
-                        val path = url.path.orEmpty()
-                        if (path == "/assets/faceapi/extractor.html") {
-                            return WebResourceResponse(
-                                "text/html",
-                                "UTF-8",
-                                200,
-                                "OK",
-                                mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store"),
-                                ByteArrayInputStream(EXTRACTOR_HTML.toByteArray(StandardCharsets.UTF_8))
-                            )
-                        }
-                        val assetResp = assetLoader.shouldInterceptRequest(url) ?: return null
-                        val forcedMime = when {
-                            path.endsWith(".js", ignoreCase = true) -> "application/javascript"
-                            path.endsWith(".json", ignoreCase = true) -> "application/json"
-                            path.endsWith(".bin", ignoreCase = true) -> "application/octet-stream"
-                            else -> assetResp.mimeType ?: "application/octet-stream"
-                        }
-                        val headers = HashMap(assetResp.responseHeaders ?: emptyMap())
-                        headers["Access-Control-Allow-Origin"] = "*"
-                        headers["Cache-Control"] = "no-store"
-                        return WebResourceResponse(
-                            forcedMime,
-                            assetResp.encoding ?: "UTF-8",
-                            assetResp.statusCode.takeIf { it > 0 } ?: 200,
-                            assetResp.reasonPhrase ?: "OK",
-                            headers,
-                            assetResp.data
-                        )
-                    }
-                }
-                loadUrl(EXTRACTOR_URL)
-            }
-            webView = wv
+        if (webView == null) {
+            webView = createConfiguredWebView(appContext.applicationContext)
         }
         val ok = withTimeoutOrNull(30_000L) { readyDeferred.await() } ?: false
         if (!ok && lastEngineError.isBlank()) {
@@ -261,26 +282,32 @@ class FaceDescriptorEngine(private val appContext: Context) {
       throw new Error('face-api.js script did not load');
     }
     if (faceapi.tf && typeof faceapi.tf.setBackend === 'function') {
-      // Offscreen WebViews often fail WebGL readPixels silently; try CPU directly if WebGL unavailable or unreliable
+      // Prefer GPU WebGL for ~0.3-0.5s inference; cleanly fall back to CPU if WebGL is unavailable
       try {
-        await faceapi.tf.setBackend('cpu');
+        await faceapi.tf.setBackend('webgl');
         await faceapi.tf.ready();
-      } catch (_e) {}
+      } catch (_wgErr) {
+        try {
+          await faceapi.tf.setBackend('cpu');
+          await faceapi.tf.ready();
+        } catch (_cpuErr) {}
+      }
     }
     await Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
       faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
     ]);
-    // Pre-warm tensor pipeline silently so live camera scan starts hot (~0.5s extraction)
+    // Pre-compile TinyFaceDetector + Landmark68 + ResNet-34 WebGL shaders silently on load
     try {
       const warm = document.createElement('canvas');
       warm.width = 160;
       warm.height = 160;
-      await faceapi.detectSingleFace(
-        warm,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.5 })
-      );
+      const wCtx = warm.getContext('2d');
+      wCtx.fillStyle = '#ddd';
+      wCtx.fillRect(0, 0, 160, 160);
+      await faceapi.detectSingleFace(warm, new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.9 }));
+      await faceapi.computeFaceDescriptor(warm);
     } catch (_w) {}
     modelsOk = true;
   } catch (e) {
@@ -289,34 +316,44 @@ class FaceDescriptorEngine(private val appContext: Context) {
   }
   if (window.FaceBridge) window.FaceBridge.onEngineReady(modelsOk, initErr);
 
+  function isValidVec(desc) {
+    if (!desc || desc.length !== 128) return false;
+    let normSq = 0;
+    for (let i = 0; i < 128; i++) {
+      const v = desc[i];
+      if (!Number.isFinite(v)) return false;
+      normSq += v * v;
+    }
+    return normSq > 0.05;
+  }
+
   async function runDetectPass(canvas, img, isPreCropped) {
     if (isPreCropped) {
-      // Fast 160px pass for already ML-Kit-cropped faces (~6.7x fewer operations than 416px)
       let det = await faceapi.detectSingleFace(
         img,
         new faceapi.TinyFaceDetectorOptions({ inputSize: 160, scoreThreshold: 0.20 })
       ).withFaceLandmarks().withFaceDescriptor();
-      if (det && det.descriptor) return det;
+      if (det && isValidVec(det.descriptor)) return det;
 
       det = await faceapi.detectSingleFace(
         canvas,
         new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.14 })
       ).withFaceLandmarks().withFaceDescriptor();
-      return det;
+      if (det && isValidVec(det.descriptor)) return det;
+      return null;
     }
 
     let det = await faceapi.detectSingleFace(
       canvas,
       new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.20 })
     ).withFaceLandmarks().withFaceDescriptor();
+    if (det && isValidVec(det.descriptor)) return det;
 
-    if (!det) {
-      det = await faceapi.detectSingleFace(
-        img,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.15 })
-      ).withFaceLandmarks().withFaceDescriptor();
-    }
-    return det;
+    det = await faceapi.detectSingleFace(
+      img,
+      new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.15 })
+    ).withFaceLandmarks().withFaceDescriptor();
+    return (det && isValidVec(det.descriptor)) ? det : null;
   }
 
   window.extractFace128 = async function(callId, dataUri) {
@@ -345,13 +382,13 @@ class FaceDescriptorEngine(private val appContext: Context) {
       ctx.drawImage(img, (canvas.width - drawW) / 2, (canvas.height - drawH) / 2, drawW, drawH);
 
       let det = await runDetectPass(canvas, img, isPreCropped);
-      if ((!det || !det.descriptor) && faceapi.tf && typeof faceapi.tf.getBackend === 'function' && faceapi.tf.getBackend() !== 'cpu') {
+      if ((!det || !isValidVec(det.descriptor)) && faceapi.tf && typeof faceapi.tf.getBackend === 'function' && faceapi.tf.getBackend() !== 'cpu') {
         await faceapi.tf.setBackend('cpu');
         await faceapi.tf.ready();
         det = await runDetectPass(canvas, img, isPreCropped);
       }
 
-      if (!det || !det.descriptor) {
+      if (!det || !isValidVec(det.descriptor)) {
         window.FaceBridge.onDescriptorResult(callId, '', 'Could not extract facial landmarks from capture. Keep face centered in bright light.');
         return;
       }

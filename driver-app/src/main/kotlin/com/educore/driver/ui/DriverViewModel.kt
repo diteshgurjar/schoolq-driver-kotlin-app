@@ -882,6 +882,10 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(studentFaceWarning = null) }
     }
 
+    fun obtainFaceEngineView(hostContext: android.content.Context): android.view.View {
+        return faceEngine.acquireHostWebView(hostContext)
+    }
+
     fun dismissFaceScan() {
         _uiState.update { it.copy(faceScanRequest = null, faceScanVerifying = false, faceScanError = null) }
     }
@@ -967,13 +971,43 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
 
-                    when (val r = repo.verifyDriverFace(bus.id, liveVec, refVec)) {
+                    when (val r = repo.verifyDriverFace(bus.id, liveVec, refVec, autoStartTripType = req.tripType)) {
                         is ApiResult.Failure -> {
                             _uiState.update { it.copy(faceScanVerifying = false, faceScanError = r.message) }
                         }
                         is ApiResult.Success -> {
+                            val res = r.data
                             _uiState.update { it.copy(faceScanRequest = null, faceScanVerifying = false, faceScanError = null) }
-                            startTrip(req.tripType, faceVerificationToken = r.data)
+                            if (res.tripId > 0) {
+                                val statusLabel = res.tripStatus.ifBlank {
+                                    if (req.tripType == "afternoon_drop") "en_route_drop" else "en_route_pickup"
+                                }
+                                DriverLocationService.startTracking(
+                                    context = app,
+                                    busId = bus.id,
+                                    tripId = res.tripId,
+                                    busNumber = bus.busNumber,
+                                    routeName = bus.routeName
+                                )
+                                _uiState.update {
+                                    it.copy(
+                                        isLoading = false,
+                                        dashboard = it.dashboard.copy(
+                                            bus = it.dashboard.bus.copy(
+                                                tripActive = true,
+                                                activeTripId = res.tripId,
+                                                activeTripType = req.tripType,
+                                                tripStatus = statusLabel
+                                            ),
+                                            todayTripStatus = statusLabel
+                                        ),
+                                        actionMessage = res.message.ifBlank { "Face verified · Trip started with live GPS" }
+                                    )
+                                }
+                                refreshAll()
+                            } else {
+                                startTrip(req.tripType, faceVerificationToken = res.token)
+                            }
                         }
                     }
                 }

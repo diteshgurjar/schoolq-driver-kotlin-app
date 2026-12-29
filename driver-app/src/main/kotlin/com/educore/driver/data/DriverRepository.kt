@@ -421,20 +421,32 @@ class DriverRepository(
     suspend fun verifyDriverFace(
         busId: Int,
         liveDescriptor: List<Double>,
-        referenceDescriptor: List<Double>? = null
-    ): ApiResult<String> {
+        referenceDescriptor: List<Double>? = null,
+        autoStartTripType: String? = null
+    ): ApiResult<DriverFaceVerifyOutcome> {
         val body = JSONObject()
             .put("bus_id", busId)
             .put("descriptor", JSONArray(liveDescriptor))
         if (referenceDescriptor != null && referenceDescriptor.size == 128) {
             body.put("reference_descriptor", JSONArray(referenceDescriptor))
         }
+        if (!autoStartTripType.isNullOrBlank()) {
+            body.put("auto_start_trip_type", autoStartTripType)
+        }
         return when (val r = api.postJson("driver.php?action=verify_driver_face", body)) {
             is ApiResult.Failure -> r
             is ApiResult.Success -> {
                 val token = r.data.optStr("face_verification_token")
                 if (token.isBlank()) ApiResult.Failure("Server did not return verification token.")
-                else ApiResult.Success(token)
+                else ApiResult.Success(
+                    DriverFaceVerifyOutcome(
+                        token = token,
+                        tripId = r.data.optIntSafe("trip_id"),
+                        tripStatus = r.data.optStr("trip_status"),
+                        tripType = r.data.optStr("trip_type"),
+                        message = r.data.optStr("message")
+                    )
+                )
             }
         }
     }

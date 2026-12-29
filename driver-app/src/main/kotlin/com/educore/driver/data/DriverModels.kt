@@ -185,6 +185,14 @@ data class DriverFaceProfileStatus(
     val hasAnyFaceSource: Boolean = false
 )
 
+data class DriverFaceVerifyOutcome(
+    val token: String,
+    val tripId: Int = 0,
+    val tripStatus: String = "",
+    val tripType: String = "",
+    val message: String = ""
+)
+
 data class DriverDashboardBundle(
     val bus: AssignedBusInfo = AssignedBusInfo(),
     val driver: DriverProfileInfo = DriverProfileInfo(),
