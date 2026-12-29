@@ -44,11 +44,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+import java.util.Calendar
+
 enum class DriverTab(val label: String) {
     HOME("Home"),
-    NAVIGATION("Navigation"),
     STUDENTS("Students"),
+    HISTORY("History"),
     PROFILE("Profile")
+}
+
+enum class ShiftPeriod { MORNING, EVENING }
+
+sealed class FaceScanRequest {
+    data class DriverShiftStart(val tripType: String) : FaceScanRequest()
+    data class StudentAssignScan(val student: StudentLookupItem) : FaceScanRequest()
 }
 
 enum class DriverSubPage(val title: String) {
@@ -119,6 +128,9 @@ data class DriverUiState(
     val pushAlertsEnabled: Boolean = true,
     val activeTab: DriverTab = DriverTab.HOME,
     val subPage: DriverSubPage = DriverSubPage.NONE,
+    val currentShiftPeriod: ShiftPeriod = DriverViewModel.detectShiftPeriod(),
+    val faceScanRequest: FaceScanRequest? = null,
+    val isMapExpanded: Boolean = false,
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val errorMessage: String? = null,
@@ -233,7 +245,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
             gpsTelemetry.collect { tele ->
                 if (_uiState.value.session.isAuthenticated &&
                     _uiState.value.subPage == DriverSubPage.NONE &&
-                    _uiState.value.activeTab == DriverTab.NAVIGATION
+                    _uiState.value.activeTab == DriverTab.HOME
                 ) {
                     val busLat = tele.lastLat ?: _uiState.value.currentOneShotGps?.first
                     val busLng = tele.lastLng ?: _uiState.value.currentOneShotGps?.second
@@ -257,10 +269,22 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectTab(tab: DriverTab) {
-        _uiState.update { it.copy(activeTab = tab, subPage = DriverSubPage.NONE, errorMessage = null) }
-        if (tab == DriverTab.NAVIGATION) {
+        _uiState.update {
+            it.copy(
+                activeTab = tab,
+                subPage = DriverSubPage.NONE,
+                isMapExpanded = false,
+                currentShiftPeriod = detectShiftPeriod(),
+                errorMessage = null
+            )
+        }
+        if (tab == DriverTab.HOME) {
             ensureCurrentGpsAndRoute()
         }
+    }
+
+    fun toggleMapExpanded(expanded: Boolean? = null) {
+        _uiState.update { it.copy(isMapExpanded = expanded ?: !it.isMapExpanded) }
     }
 
     fun openSubPage(page: DriverSubPage) {
@@ -281,6 +305,14 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
     fun handleBackPress(): Boolean {
         val s = _uiState.value
         return when {
+            s.faceScanRequest != null -> {
+                _uiState.update { it.copy(faceScanRequest = null) }
+                true
+            }
+            s.isMapExpanded -> {
+                _uiState.update { it.copy(isMapExpanded = false) }
+                true
+            }
             s.locationEditor.isOpen -> {
                 closeLocationEditor()
                 true
@@ -714,8 +746,9 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 selectedStopForNav = stop,
-                activeTab = DriverTab.NAVIGATION,
+                activeTab = DriverTab.HOME,
                 subPage = DriverSubPage.NONE,
+                isMapExpanded = true,
                 autoFollowBus = true
             )
         }
@@ -776,9 +809,45 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Trip Controls ---
+    // --- Trip Controls with Time-Aware Shift + Driver Face Scan Verification ---
 
-    fun startTrip(tripType: String = "morning_pickup") {
+    fun requestShiftStartWithFaceScan(tripType: String) {
+        val bus = _uiState.value.dashboard.bus
+        if (bus.id <= 0) {
+            _uiState.update { it.copy(errorMessage = "No bus assigned to your driver account.") }
+            return
+        }
+        val period = detectShiftPeriod()
+        _uiState.update { it.copy(currentShiftPeriod = period) }
+        if (period == ShiftPeriod.MORNING && tripType != "morning_pickup") {
+            _uiState.update { it.copy(errorMessage = "Evening shift can only be started after 12:00 PM.") }
+            return
+        }
+        if (period == ShiftPeriod.EVENING && tripType != "afternoon_drop") {
+            _uiState.update { it.copy(errorMessage = "Morning shift is only available before 12:00 PM.") }
+            return
+        }
+        _uiState.update { it.copy(faceScanRequest = FaceScanRequest.DriverShiftStart(tripType), errorMessage = null) }
+    }
+
+    fun startStudentFaceScan(student: StudentLookupItem) {
+        _uiState.update { it.copy(faceScanRequest = FaceScanRequest.StudentAssignScan(student), errorMessage = null) }
+    }
+
+    fun dismissFaceScan() {
+        _uiState.update { it.copy(faceScanRequest = null) }
+    }
+
+    fun completeFaceScanVerified() {
+        val req = _uiState.value.faceScanRequest ?: return
+        _uiState.update { it.copy(faceScanRequest = null) }
+        when (req) {
+            is FaceScanRequest.DriverShiftStart -> startTrip(req.tripType, faceVerified = true)
+            is FaceScanRequest.StudentAssignScan -> openLocationEditor(req.student)
+        }
+    }
+
+    fun startTrip(tripType: String = "morning_pickup", faceVerified: Boolean = false) {
         val bus = _uiState.value.dashboard.bus
         if (bus.id <= 0) {
             _uiState.update { it.copy(errorMessage = "No bus assigned to your driver account.") }
@@ -793,14 +862,14 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                         bus = it.dashboard.bus.copy(tripActive = true, activeTripId = 901, activeTripType = tripType, tripStatus = statusLabel),
                         todayTripStatus = statusLabel
                     ),
-                    actionMessage = "Demo trip started with battery-adaptive background GPS."
+                    actionMessage = "Shift verified & started with live GPS tracking."
                 )
             }
             return
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            when (val r = repo.startTrip(bus.id, tripType)) {
+            when (val r = repo.startTrip(bus.id, tripType, faceVerified = faceVerified)) {
                 is ApiResult.Failure -> _uiState.update { it.copy(isLoading = false, errorMessage = r.message) }
                 is ApiResult.Success -> {
                     DriverLocationService.startTracking(
@@ -1003,12 +1072,19 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- Admin Permission-Gated Student Pickup/Drop Location & Bus Assignment ---
+    // --- Admin & Active-Trip Gated Student Pickup/Drop Location & Bus Assignment ---
 
     fun openAssignStudentSheet() {
-        if (!_uiState.value.dashboard.bus.canAssignStudentLocation) {
+        val bus = _uiState.value.dashboard.bus
+        if (!bus.tripActive) {
             _uiState.update {
-                it.copy(errorMessage = "Student pickup/drop location permission is disabled by School Admin for your bus.")
+                it.copy(errorMessage = "Start the active Morning or Evening shift first before adding a student.")
+            }
+            return
+        }
+        if (!bus.canAssignStudentLocation) {
+            _uiState.update {
+                it.copy(errorMessage = "Permission disabled by School Admin: You cannot add or assign students.")
             }
             return
         }
@@ -1022,25 +1098,37 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
 
     fun searchStudentsForAssignment(query: String) {
         _uiState.update { it.copy(lookupQuery = query) }
-        if (!_uiState.value.dashboard.bus.canAssignStudentLocation) return
+        val bus = _uiState.value.dashboard.bus
+        if (!bus.canAssignStudentLocation || !bus.tripActive) return
+        val trimmed = query.trim()
         if (_uiState.value.session.isDemoMode) {
             val sample = listOf(
-                StudentLookupItem(101, "ADM-2026-01", "1", "Aarav Sharma", "Class 8", "A", "9810001122", 1, "RJ-02-PB-4412", 1, "Alwar City -> School Campus", 1, "Nangli Circle", 27.5612, 76.6251, "Near Nangli Gate", 27.5535, 76.6345, "Campus Main Gate"),
-                StudentLookupItem(102, "ADM-2026-04", "4", "Ananya Verma", "Class 6", "B", "9810002233", 0, "", 0, "", null, "", null, null, "", null, null, ""),
-                StudentLookupItem(103, "ADM-2026-09", "9", "Vihaan Singh", "Class 5", "A", "9810003344", 0, "", 0, "", null, "", null, null, "", null, null, "")
+                StudentLookupItem(101, "ADM-2026-01", "1", "Dinesh Kumar", "", "Class 7", "A", "9810001122", 1, "RJ-02-PB-4412", 1, "Alwar City -> School Campus", 1, "Nangli Circle", 27.5612, 76.6251, "Near Nangli Gate", 27.5535, 76.6345, "Campus Main Gate"),
+                StudentLookupItem(102, "ADM-2026-04", "4", "Dinkar Meena", "", "Class 5", "B", "9810002233", 0, "", 0, "", null, "", null, null, "", null, null, ""),
+                StudentLookupItem(103, "ADM-2026-09", "9", "Dineshwar Singh", "", "Class 9", "A", "9810003344", 0, "", 0, "", null, "", null, null, "", null, null, ""),
+                StudentLookupItem(104, "ADM-2026-12", "12", "Nandini Gupta", "", "Class 6", "A", "9810004455", 0, "", 0, "", null, "", null, null, "", null, null, "")
             ).filter {
-                query.isBlank() || it.fullName.contains(query, ignoreCase = true) ||
-                    it.admissionNo.contains(query, ignoreCase = true) || it.parentPhone.contains(query)
+                trimmed.isBlank() ||
+                    it.fullName.startsWith(trimmed, ignoreCase = true) ||
+                    it.admissionNo.startsWith(trimmed, ignoreCase = true) ||
+                    it.rollNo.startsWith(trimmed, ignoreCase = true)
             }
             _uiState.update { it.copy(lookupResults = sample, isSearchingLookup = false) }
             return
         }
-        val busId = _uiState.value.dashboard.bus.id
+        val busId = bus.id
         viewModelScope.launch {
             _uiState.update { it.copy(isSearchingLookup = true) }
-            when (val r = repo.searchStudentsForAssignment(query, busId)) {
+            when (val r = repo.searchStudentsForAssignment(trimmed, busId, prefixOnly = true)) {
                 is ApiResult.Failure -> _uiState.update { it.copy(isSearchingLookup = false, errorMessage = r.message) }
-                is ApiResult.Success -> _uiState.update { it.copy(isSearchingLookup = false, lookupResults = r.data) }
+                is ApiResult.Success -> {
+                    val strictPrefix = if (trimmed.isBlank()) r.data else r.data.filter {
+                        it.fullName.startsWith(trimmed, ignoreCase = true) ||
+                            it.admissionNo.startsWith(trimmed, ignoreCase = true) ||
+                            it.rollNo.startsWith(trimmed, ignoreCase = true)
+                    }
+                    _uiState.update { it.copy(isSearchingLookup = false, lookupResults = strictPrefix) }
+                }
             }
         }
     }
@@ -1151,16 +1239,20 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
         val student = ed.student ?: return
         val bus = _uiState.value.dashboard.bus
 
-        val pLat = ed.pickupLatText.trim().toDoubleOrNull()
-        val pLng = ed.pickupLngText.trim().toDoubleOrNull()
+        val pLat = ed.pickupLatText.trim().toDoubleOrNull() ?: _uiState.value.currentOneShotGps?.first ?: _uiState.value.dashboard.bus.currentLat ?: _uiState.value.dashboard.schoolCampus.lat
+        val pLng = ed.pickupLngText.trim().toDoubleOrNull() ?: _uiState.value.currentOneShotGps?.second ?: _uiState.value.dashboard.bus.currentLng ?: _uiState.value.dashboard.schoolCampus.lng
         val dLat = ed.dropLatText.trim().toDoubleOrNull()
         val dLng = ed.dropLngText.trim().toDoubleOrNull()
 
-        val hasPickup = pLat != null && pLng != null && pLat in -90.0..90.0 && pLng in -180.0..180.0 && (pLat != 0.0 || pLng != 0.0)
+        val hasPickup = pLat in -90.0..90.0 && pLng in -180.0..180.0 && (pLat != 0.0 || pLng != 0.0)
         val hasDrop = dLat != null && dLng != null && dLat in -90.0..90.0 && dLng in -180.0..180.0 && (dLat != 0.0 || dLng != 0.0)
 
-        if (!hasPickup && !hasDrop) {
-            _uiState.update { it.copy(errorMessage = "Capture or enter valid Pickup GPS or Drop GPS coordinates first.") }
+        if (ed.pickupAddress.isBlank() && ed.selectedStopId == null) {
+            _uiState.update { it.copy(errorMessage = "Please enter the Location Name or select a route stop.") }
+            return
+        }
+        if (!hasPickup && !hasDrop && ed.selectedStopId == null) {
+            _uiState.update { it.copy(errorMessage = "Capture Pickup GPS or select a route stop first.") }
             return
         }
 
@@ -1382,5 +1474,9 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         const val DEFAULT_SERVER_URL = "https://schoolq-erp-api.onrender.com"
+
+        fun detectShiftPeriod(hour24: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): ShiftPeriod {
+            return if (hour24 < 12) ShiftPeriod.MORNING else ShiftPeriod.EVENING
+        }
     }
 }

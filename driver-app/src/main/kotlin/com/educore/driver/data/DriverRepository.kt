@@ -305,10 +305,11 @@ class DriverRepository(
         }
     }
 
-    suspend fun searchStudentsForAssignment(query: String, busId: Int = 0): ApiResult<List<StudentLookupItem>> {
+    suspend fun searchStudentsForAssignment(query: String, busId: Int = 0, prefixOnly: Boolean = true): ApiResult<List<StudentLookupItem>> {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val qs = buildString {
             append("driver.php?action=student_lookup&q=").append(encoded)
+            if (prefixOnly) append("&mode=prefix")
             if (busId > 0) append("&bus_id=").append(busId)
         }
         return when (val r = api.getJson(qs)) {
@@ -322,6 +323,7 @@ class DriverRepository(
                         admissionNo = o.optStr("admission_no"),
                         rollNo = o.optStr("roll_no"),
                         fullName = o.optStr("full_name"),
+                        photoUrl = o.optStr("photo_url"),
                         className = o.optStr("class_name"),
                         sectionName = o.optStr("section_name"),
                         parentPhone = o.optStr("parent_phone", o.optStr("father_phone", "")),
@@ -373,10 +375,11 @@ class DriverRepository(
         }
     }
 
-    suspend fun startTrip(busId: Int, tripType: String): ApiResult<Int> {
+    suspend fun startTrip(busId: Int, tripType: String, faceVerified: Boolean = false): ApiResult<Int> {
         val payload = JSONObject()
             .put("bus_id", busId)
             .put("trip_type", tripType)
+            .put("face_verified", faceVerified)
         return when (val r = api.postJson("driver.php?action=start_trip", payload)) {
             is ApiResult.Failure -> r
             is ApiResult.Success -> ApiResult.Success(r.data.optIntSafe("trip_id", 1))

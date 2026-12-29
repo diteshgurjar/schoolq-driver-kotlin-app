@@ -2,6 +2,7 @@ package com.educore.driver
 
 import com.educore.driver.ui.DriverTab
 import com.educore.driver.ui.DriverViewModel
+import com.educore.driver.ui.ShiftPeriod
 import com.educore.driver.ui.estimateEtaMinutes
 import com.educore.driver.ui.formatDistanceText
 import org.junit.Assert.assertEquals
@@ -13,7 +14,15 @@ class DriverUiHelpersTest {
     @Test
     fun `bottom navigation contains exact four required tabs`() {
         val tabs = DriverTab.entries.map { it.label }
-        assertEquals(listOf("Home", "Navigation", "Students", "Profile"), tabs)
+        assertEquals(listOf("Home", "Students", "History", "Profile"), tabs)
+    }
+
+    @Test
+    fun `shift period strictly allows morning before noon and evening from noon`() {
+        assertEquals(ShiftPeriod.MORNING, DriverViewModel.detectShiftPeriod(7))
+        assertEquals(ShiftPeriod.MORNING, DriverViewModel.detectShiftPeriod(11))
+        assertEquals(ShiftPeriod.EVENING, DriverViewModel.detectShiftPeriod(12))
+        assertEquals(ShiftPeriod.EVENING, DriverViewModel.detectShiftPeriod(17))
     }
 
     @Test

@@ -87,6 +87,7 @@ data class StudentLookupItem(
     val admissionNo: String,
     val rollNo: String = "",
     val fullName: String,
+    val photoUrl: String = "",
     val className: String,
     val sectionName: String,
     val parentPhone: String = "",

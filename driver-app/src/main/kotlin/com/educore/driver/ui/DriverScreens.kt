@@ -28,16 +28,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.EditLocationAlt
-import androidx.compose.material.icons.outlined.EventNote
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
@@ -51,12 +57,11 @@ import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.StopCircle
@@ -108,14 +113,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.educore.driver.data.AssignedStudentItem
 import com.educore.driver.data.RouteStopItem
 import com.educore.driver.gps.GpsAdaptivePolicy
-import com.educore.driver.gps.GpsBatteryMode
 import com.educore.driver.gps.GpsTelemetryState
 import com.educore.ui.components.EmptyStateCard
 import com.educore.ui.components.EnterpriseCard
-import com.educore.ui.components.ErrorStateBanner
 import com.educore.ui.components.StatusChip
 import com.educore.ui.theme.EduColors
 import java.util.Locale
@@ -131,6 +136,38 @@ fun DriverRootScreen(
 ) {
     val state by vm.uiState.collectAsState()
     val gps by vm.gpsTelemetry.collectAsState()
+
+    // Full-screen Biometric Face Verification Gateway (Driver Shift Start OR Student Bus Assignment)
+    val activeScan = state.faceScanRequest
+    if (activeScan != null) {
+        when (activeScan) {
+            is FaceScanRequest.DriverShiftStart -> {
+                val shiftLabel = if (activeScan.tripType == "afternoon_drop") "Evening Shift" else "Morning Shift"
+                FaceScannerScreen(
+                    title = "Driver Identity Scan",
+                    subtitle = "Verify your face to start $shiftLabel",
+                    subjectName = state.dashboard.driver.fullName.ifBlank { state.session.user.fullName },
+                    subjectPhotoUrl = state.dashboard.driver.photoUrl.ifBlank { state.session.user.avatarUrl },
+                    defaultFrontCamera = true,
+                    onVerified = vm::completeFaceScanVerified,
+                    onCancel = vm::dismissFaceScan
+                )
+            }
+            is FaceScanRequest.StudentAssignScan -> {
+                val stu = activeScan.student
+                FaceScannerScreen(
+                    title = "Student Face Scan",
+                    subtitle = "Verify ${stu.fullName} before assigning stop",
+                    subjectName = "${stu.fullName} (${stu.className} ${stu.sectionName})",
+                    subjectPhotoUrl = stu.photoUrl,
+                    defaultFrontCamera = false,
+                    onVerified = vm::completeFaceScanVerified,
+                    onCancel = vm::dismissFaceScan
+                )
+            }
+        }
+        return
+    }
 
     var showChangePwdDialog by remember { mutableStateOf(false) }
     var showExpensesModal by remember { mutableStateOf(false) }
@@ -148,8 +185,8 @@ fun DriverRootScreen(
                 ) {
                     val items = listOf(
                         Triple(DriverTab.HOME, Icons.Outlined.Home, "Home"),
-                        Triple(DriverTab.NAVIGATION, Icons.Outlined.Navigation, "Navigation"),
                         Triple(DriverTab.STUDENTS, Icons.Outlined.Groups, "Students"),
+                        Triple(DriverTab.HISTORY, Icons.Outlined.History, "History"),
                         Triple(DriverTab.PROFILE, Icons.Outlined.Person, "Profile")
                     )
                     items.forEach { (tab, icon, label) ->
@@ -194,11 +231,11 @@ fun DriverRootScreen(
                     border = BorderStroke(1.dp, EduColors.Error.copy(alpha = 0.35f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(state.errorMessage!!, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = EduColors.Error, modifier = Modifier.weight(1f))
-                        Icon(Icons.Outlined.Close, null, tint = EduColors.Error, modifier = Modifier.size(16.dp))
+                        Text(state.errorMessage!!, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = EduColors.Error, modifier = Modifier.weight(1f))
+                        Icon(Icons.Outlined.Close, null, tint = EduColors.Error, modifier = Modifier.size(15.dp))
                     }
                 }
             }
@@ -213,13 +250,13 @@ fun DriverRootScreen(
                     border = BorderStroke(1.dp, EduColors.Success.copy(alpha = 0.35f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Outlined.CheckCircle, null, tint = EduColors.Success, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.CheckCircle, null, tint = EduColors.Success, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(state.actionMessage!!, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = EduColors.Success, modifier = Modifier.weight(1f))
-                        Icon(Icons.Outlined.Close, null, tint = EduColors.Success, modifier = Modifier.size(15.dp))
+                        Text(state.actionMessage!!, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = EduColors.Success, modifier = Modifier.weight(1f))
+                        Icon(Icons.Outlined.Close, null, tint = EduColors.Success, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -252,15 +289,6 @@ fun DriverRootScreen(
                         onMarkArrived = { vm.notifyStopReached(it) },
                         onMarkStudentSafety = { st, action -> vm.markStudentSafety(st, action) }
                     )
-                    DriverSubPage.TRIP_HISTORY -> TripHistoryScreen(
-                        trips = state.dashboard.recentTrips,
-                        busNumber = state.dashboard.bus.busNumber,
-                        totalStudents = state.dashboard.totalStudents,
-                        boardedToday = state.dashboard.boardedToday,
-                        droppedToday = state.dashboard.droppedToday,
-                        stopsCount = state.dashboard.stops.size,
-                        onBack = { vm.openSubPage(DriverSubPage.NONE) }
-                    )
                     DriverSubPage.EMERGENCY -> EmergencyHelpScreen(
                         adminPhone = state.dashboard.driver.adminPhone,
                         transportPhone = state.dashboard.driver.transportManagerPhone,
@@ -274,7 +302,7 @@ fun DriverRootScreen(
                         onBack = { vm.openSubPage(DriverSubPage.NONE) },
                         onMarkAllRead = { vm.markAllNotificationsRead() }
                     )
-                    DriverSubPage.NONE -> Unit
+                    DriverSubPage.TRIP_HISTORY, DriverSubPage.NONE -> Unit
                 }
             } else {
                 when (state.activeTab) {
@@ -286,16 +314,12 @@ fun DriverRootScreen(
                         onRequestPermissions = onRequestLocationPermissions,
                         vm = vm
                     )
-                    DriverTab.NAVIGATION -> DriverNavigationScreen(
-                        state = state,
-                        gps = gps,
-                        vm = vm
-                    )
                     DriverTab.STUDENTS -> DriverStudentsScreen(
                         state = state,
                         onCallParent = { name, phone -> pendingCallParent = name to phone },
                         vm = vm
                     )
+                    DriverTab.HISTORY -> DriverHistoryTabScreen(state = state, vm = vm)
                     DriverTab.PROFILE -> DriverProfileScreen(
                         state = state,
                         gps = gps,
@@ -315,13 +339,22 @@ fun DriverRootScreen(
         }
     }
 
-    // End Trip Mandatory Confirmation Dialog
+    // Expanded Full-Screen Map Overlay (accessible from Home live map expand button)
+    if (state.isMapExpanded) {
+        Dialog(
+            onDismissRequest = { vm.toggleMapExpanded(false) },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            FullScreenMapOverlay(state = state, gps = gps, vm = vm)
+        }
+    }
+
     if (state.showEndTripDialog) {
         AlertDialog(
             onDismissRequest = vm::dismissEndTripConfirmation,
-            title = { Text("End Active Bus Trip?", fontWeight = FontWeight.Bold) },
+            title = { Text("Finish Active Shift?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Ending the trip immediately stops background GPS updates and notifies families. Confirm how this trip concluded.")
+                Text("Select how to end this shift. Reached School notifies all families and pauses tracking safely.")
             },
             confirmButton = {
                 Button(onClick = { vm.confirmEndTrip(atSchool = true) }, colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)) {
@@ -330,7 +363,7 @@ fun DriverRootScreen(
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { vm.confirmEndTrip(atSchool = false) }) { Text("End & Park") }
+                    TextButton(onClick = { vm.confirmEndTrip(atSchool = false) }) { Text("End Shift") }
                     TextButton(onClick = vm::dismissEndTripConfirmation) { Text("Keep Active") }
                 }
             }
@@ -340,14 +373,14 @@ fun DriverRootScreen(
     if (state.showLogoutBlockedDialog) {
         AlertDialog(
             onDismissRequest = vm::dismissLogoutBlockedDialog,
-            title = { Text("Active Trip Running", fontWeight = FontWeight.Bold) },
-            text = { Text("You have an active trip transmitting GPS coordinates. Please end the trip first, or force sign out below.") },
+            title = { Text("Active Shift Running", fontWeight = FontWeight.Bold) },
+            text = { Text("Please end your active trip before signing out so live bus tracking stops cleanly.") },
             confirmButton = {
-                Button(onClick = vm::dismissLogoutBlockedDialog) { Text("Stay on Trip") }
+                Button(onClick = vm::dismissLogoutBlockedDialog) { Text("Stay Logged In") }
             },
             dismissButton = {
                 TextButton(onClick = vm::signOutNow) {
-                    Text("End Tracking & Logout", color = EduColors.Error)
+                    Text("Stop GPS & Logout", color = EduColors.Error)
                 }
             }
         )
@@ -379,7 +412,6 @@ fun DriverRootScreen(
         )
     }
 
-    // Student Assignment Lookup Sheet (Admin Permission Gated)
     if (state.showAssignSheet) {
         ModalBottomSheet(onDismissRequest = vm::closeAssignStudentSheet) {
             StudentAssignmentSheetContent(state = state, vm = vm)
@@ -418,7 +450,7 @@ fun DriverRootScreen(
 }
 
 // =========================================================================
-// 1. HOME DASHBOARD — Exact A to G Order, Compact Single-Viewport Priority
+// 1. COMPACT NON-SCROLLING HOME DASHBOARD
 // =========================================================================
 @Composable
 private fun DriverHomeScreen(
@@ -432,85 +464,144 @@ private fun DriverHomeScreen(
     val dash = state.dashboard
     val bus = dash.bus
     val stops = dash.stops
-    val completedStops = stops.count { it.completedToday }
-    val remainingStops = (stops.size - completedStops).coerceAtLeast(0)
-    val totalStudents = if (dash.totalStudents > 0) dash.totalStudents else state.students.size
-    val pickedStudents = maxOf(dash.boardedToday, state.students.count { it.pickupStatus == "boarded" || it.boardingStatus == "boarded" })
-    val remainingStudents = (totalStudents - pickedStudents).coerceAtLeast(0)
-    val nextStop = stops.firstOrNull { !it.completedToday } ?: stops.firstOrNull()
+    val drvName = dash.driver.fullName.ifBlank { state.session.user.fullName }.ifBlank { "Driver" }
+    val firstName = drvName.trim().substringBefore(" ")
+    val shiftPeriod = state.currentShiftPeriod
+    val isMorning = shiftPeriod == ShiftPeriod.MORNING
+    val greeting = if (isMorning) "Good Morning, $firstName!" else "Good Evening, $firstName!"
 
-    val curLat = gps.lastLat ?: state.currentOneShotGps?.first ?: bus.currentLat
-    val curLng = gps.lastLng ?: state.currentOneShotGps?.second ?: bus.currentLng
-    val nextDistMeters = if (curLat != null && curLng != null && nextStop?.latitude != null && nextStop.longitude != null) {
-        GpsAdaptivePolicy.haversineMeters(curLat, curLng, nextStop.latitude, nextStop.longitude)
-    } else null
+    val busLat = gps.lastLat ?: state.currentOneShotGps?.first ?: bus.currentLat
+    val busLng = gps.lastLng ?: state.currentOneShotGps?.second ?: bus.currentLng
+    val headingDeg = if (gps.isTracking) gps.lastHeadingDeg else bus.currentHeadingDeg
 
+    // Automatically track next upcoming stop that still has pending students or isn't completed
+    var manualStopOffset by remember { mutableIntStateOf(-1) }
+    val autoNextIndex = remember(stops, state.students) {
+        val idx = stops.indexOfFirst { st ->
+            !st.completedToday || state.students.any {
+                ((it.stopId > 0 && it.stopId == st.id) || it.stopName.equals(st.stopName, true)) &&
+                    it.pickupStatus == "pending" && it.dropStatus == "pending"
+            }
+        }
+        if (idx >= 0) idx else 0
+    }
+    val activeIdx = if (stops.isEmpty()) 0 else (if (manualStopOffset in stops.indices) manualStopOffset else autoNextIndex)
+    val activeStop = stops.getOrNull(activeIdx)
+    val activeStopStudents = remember(activeStop, state.students) {
+        if (activeStop == null) {
+            state.students.take(4)
+        } else {
+            val matched = state.students.filter {
+                (it.stopId > 0 && it.stopId == activeStop.id) ||
+                    it.stopName.equals(activeStop.stopName, ignoreCase = true)
+            }
+            matched.ifEmpty { state.students.filter { it.pickupStatus == "pending" } }
+        }
+    }
+
+    var recenterNonce by remember { mutableIntStateOf(0) }
+    var overviewNonce by remember { mutableIntStateOf(0) }
+    var zoomReq by remember { mutableStateOf(0 to 0) }
+    val isDropTrip = bus.activeTripType == "afternoon_drop" || !isMorning
+
+    // Non-scrolling single-viewport Column layout
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Compact App Bar (School Name + Offline/Online Pill + Notifications Bell)
-        Row(
+        // 1. TOP HEADER: School Logo + Name | Bus + Route | Driver Small Photo + Welcome
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            shape = RoundedCornerShape(16.dp),
+            color = EduColors.DriverNavy,
+            shadowElevation = 2.dp
         ) {
-            RemoteAvatar(
-                url = dash.schoolCampus.logoUrl.ifBlank { state.branding.logoUrl },
-                fallbackText = dash.schoolCampus.name,
-                size = 34.dp
-            )
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    dash.schoolCampus.name.ifBlank { state.branding.schoolName },
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val isOffline = dash.isCachedOffline || !gps.isOnline
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = if (isOffline) EduColors.Warning.copy(alpha = 0.14f) else EduColors.Success.copy(alpha = 0.14f)
-                    ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(EduColors.DriverNavy, Color(0xFF1A3A6E))))
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RemoteAvatar(
+                        url = dash.schoolCampus.logoUrl.ifBlank { state.branding.logoUrl },
+                        fallbackText = dash.schoolCampus.name,
+                        size = 34.dp,
+                        containerColor = Color.White,
+                        contentColor = EduColors.DriverNavy
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            if (isOffline) "Offline Cache" else if (gps.isTracking) "GPS Live" else "Connected",
-                            fontSize = 10.sp,
+                            dash.schoolCampus.name.ifBlank { state.branding.schoolName },
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "BUS ${bus.busNumber.ifBlank { "--" }} · ${bus.routeName.ifBlank { "No Route" }}",
+                            color = Color(0xFF93C5FD),
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isOffline) EduColors.DriverAmber else EduColors.Success,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (state.pendingOfflineActionCount > 0 || gps.pendingOfflineCount > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "${state.pendingOfflineActionCount + gps.pendingOfflineCount} queued",
-                            fontSize = 10.sp,
-                            color = EduColors.DriverRoyalBlue,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-            IconButton(onClick = vm::refreshAll, modifier = Modifier.size(34.dp)) {
-                if (state.isRefreshing) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", modifier = Modifier.size(19.dp))
-            }
-            IconButton(onClick = { vm.openSubPage(DriverSubPage.NOTIFICATIONS) }, modifier = Modifier.size(36.dp)) {
-                BadgedBox(
-                    badge = {
-                        if (state.unreadNotifications > 0) {
-                            Badge(containerColor = EduColors.Error) {
-                                Text("${state.unreadNotifications}", fontSize = 9.sp, color = Color.White)
+                    IconButton(onClick = { vm.openSubPage(DriverSubPage.NOTIFICATIONS) }, modifier = Modifier.size(32.dp)) {
+                        BadgedBox(
+                            badge = {
+                                if (state.unreadNotifications > 0) {
+                                    Badge(containerColor = EduColors.Error) {
+                                        Text("${state.unreadNotifications}", fontSize = 8.sp, color = Color.White)
+                                    }
+                                }
                             }
+                        ) {
+                            Icon(Icons.Outlined.Notifications, contentDescription = "Alerts", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
                     }
+                    Spacer(Modifier.width(4.dp))
+                    RemoteAvatar(
+                        url = dash.driver.photoUrl.ifBlank { state.session.user.avatarUrl },
+                        fallbackText = drvName,
+                        size = 32.dp,
+                        containerColor = EduColors.DriverRoyalBlue,
+                        contentColor = Color.White
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.Notifications, contentDescription = "Notifications", modifier = Modifier.size(21.dp))
+                    Text(
+                        text = "$greeting Welcome back",
+                        color = Color(0xFFD1FAE5),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (bus.tripActive) EduColors.Success else Color.White.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = if (bus.tripActive) (if (gps.isPaused) "PAUSED" else "SHIFT LIVE") else if (isMorning) "MORNING SLOT" else "EVENING SLOT",
+                            color = Color.White,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
         }
@@ -525,367 +616,370 @@ private fun DriverHomeScreen(
                 border = BorderStroke(1.dp, Color(0xFFFED7AA))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.GpsFixed, null, tint = EduColors.DriverAmber, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.GpsFixed, null, tint = EduColors.DriverAmber, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        if (!fineLocationGranted) "Tap to allow GPS permission for live route tracking"
-                        else "Allow 'All the time' location so background GPS stays active",
-                        fontSize = 11.sp,
+                        if (!fineLocationGranted) "Tap to enable Location permission for live bus map"
+                        else "Allow 'All the time' GPS so tracking continues cleanly",
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF9A3412)
-                    )
-                }
-            }
-        }
-
-        // A. BUS NUMBER + B. ROUTE NAME (Unified Premium Navy Hero Card)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = EduColors.DriverNavy,
-            shadowElevation = 3.dp
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(EduColors.DriverNavy, Color(0xFF1A3A6E))
-                        )
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // A. BUS NUMBER
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = EduColors.DriverRoyalBlue,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Outlined.DirectionsBus, null, tint = Color.White, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "BUS ${bus.busNumber.ifBlank { "UNASSIGNED" }}",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.4.sp
-                                )
-                                if (bus.registrationNo.isNotBlank() && !bus.registrationNo.equals(bus.busNumber, true)) {
-                                    Text(bus.registrationNo, color = Color(0xFFCBD5E1), fontSize = 11.sp)
-                                }
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (bus.tripActive) EduColors.Success else Color.White.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = when {
-                                    gps.isPaused -> "PAUSED"
-                                    bus.tripActive -> "LIVE TRIP"
-                                    else -> bus.tripStatus.replace("_", " ").uppercase()
-                                },
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    // B. ROUTE NAME
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), modifier = Modifier.padding(vertical = 3.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.Route, null, tint = Color(0xFF93C5FD), modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = bus.routeName.ifBlank { "No Route Assigned" },
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        val tripBadge = when {
-                            bus.activeTripType == "afternoon_drop" -> "Afternoon Drop"
-                            bus.activeTripType == "morning_pickup" -> "Morning Pickup"
-                            else -> "Ready"
-                        }
-                        Text(tripBadge, color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-
-        // C. DRIVER INFORMATION
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RemoteAvatar(
-                    url = dash.driver.photoUrl.ifBlank { state.session.user.avatarUrl },
-                    fallbackText = dash.driver.fullName.ifBlank { state.session.user.fullName },
-                    size = 40.dp
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        dash.driver.fullName.ifBlank { state.session.user.fullName.ifBlank { "Driver" } },
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        maxLines = 1
-                    )
-                    Text(
-                        "ID: ${dash.driver.employeeId.ifBlank { state.session.user.employeeId.ifBlank { "DRV-${state.session.user.id}" } }} · Bus ${bus.busNumber}",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-                StatusChip(
-                    label = if (dash.checkInStatus == "present") "On Duty" else "Active",
-                    color = EduColors.DriverRoyalBlue
-                )
-            }
-        }
-
-        // D. TODAY'S TRIP (Compact 4-Metric Row)
-        val pickupLabel = if (bus.activeTripType == "morning_pickup" && bus.tripActive) "Live" else if (pickedStudents > 0 || completedStops > 0) "Done" else "Pending"
-        val dropLabel = if (bus.activeTripType == "afternoon_drop" && bus.tripActive) "Live" else if (dash.droppedToday > 0) "Done" else "Pending"
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CompactMetricBox("Pickup", pickupLabel, if (pickupLabel == "Live") EduColors.Success else EduColors.DriverRoyalBlue, Modifier.weight(1f))
-            CompactMetricBox("Drop", dropLabel, if (dropLabel == "Live") EduColors.DriverAmber else EduColors.DriverNavy, Modifier.weight(1f))
-            CompactMetricBox("Stops", "$completedStops/${stops.size}", EduColors.DriverRoyalBlue, Modifier.weight(1f))
-            CompactMetricBox("Students", "$pickedStudents/$totalStudents", EduColors.Success, Modifier.weight(1f))
-        }
-
-        // E. QUICK ACTIONS (4x2 Crisp Enterprise Grid)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QuickActionTile(
-                    label = if (bus.tripActive) (if (gps.isPaused) "Resume" else "Pause Trip") else "Start Pickup",
-                    icon = if (bus.tripActive) (if (gps.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.PauseCircle) else Icons.Outlined.PlayArrow,
-                    tint = if (bus.tripActive) EduColors.Warning else EduColors.Success,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (bus.tripActive) vm.pauseOrResumeTrip() else vm.startTrip("morning_pickup")
-                }
-                QuickActionTile(
-                    label = if (bus.tripActive) "End Trip" else "Start Drop",
-                    icon = if (bus.tripActive) Icons.Outlined.StopCircle else Icons.Outlined.DirectionsBus,
-                    tint = if (bus.tripActive) EduColors.Error else EduColors.DriverAmber,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (bus.tripActive) vm.requestEndTripConfirmation() else vm.startTrip("afternoon_drop")
-                }
-                QuickActionTile(
-                    label = "Live Nav",
-                    icon = Icons.Outlined.Navigation,
-                    tint = EduColors.DriverRoyalBlue,
-                    modifier = Modifier.weight(1f)
-                ) { vm.selectTab(DriverTab.NAVIGATION) }
-                QuickActionTile(
-                    label = "Pickup Pts",
-                    icon = Icons.Outlined.Place,
-                    tint = EduColors.Success,
-                    modifier = Modifier.weight(1f)
-                ) { vm.openSubPage(DriverSubPage.PICKUP_POINTS) }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                QuickActionTile(
-                    label = "Drop Pts",
-                    icon = Icons.Outlined.LocationOn,
-                    tint = EduColors.DriverAmber,
-                    modifier = Modifier.weight(1f)
-                ) { vm.openSubPage(DriverSubPage.DROP_POINTS) }
-                QuickActionTile(
-                    label = "Students",
-                    icon = Icons.Outlined.Groups,
-                    tint = EduColors.DriverRoyalBlue,
-                    modifier = Modifier.weight(1f)
-                ) { vm.selectTab(DriverTab.STUDENTS) }
-                QuickActionTile(
-                    label = "History",
-                    icon = Icons.Outlined.History,
-                    tint = EduColors.DriverNavy,
-                    modifier = Modifier.weight(1f)
-                ) { vm.openSubPage(DriverSubPage.TRIP_HISTORY) }
-                QuickActionTile(
-                    label = "Emergency",
-                    icon = Icons.Outlined.ReportProblem,
-                    tint = EduColors.Error,
-                    modifier = Modifier.weight(1f)
-                ) { vm.openSubPage(DriverSubPage.EMERGENCY) }
-            }
-        }
-
-        // F. TRIP PROGRESS
-        val progress = if (stops.isNotEmpty()) completedStops.toFloat() / stops.size.toFloat() else 0f
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Trip Progress", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    Text(
-                        "$completedStops of ${stops.size} stops · $remainingStops left · $remainingStudents stu pending",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(99.dp)),
-                    color = EduColors.DriverRoyalBlue,
-                    trackColor = EduColors.DriverRoyalBlue.copy(alpha = 0.14f)
-                )
-            }
-        }
-
-        // G. NEXT STOP
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
-            border = BorderStroke(1.dp, EduColors.DriverRoyalBlue.copy(alpha = 0.25f))
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("NEXT STOP", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = EduColors.DriverRoyalBlue)
-                    Text(
-                        text = nextStop?.stopName ?: "All stops completed / Campus",
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = EduColors.DriverNavy,
+                        color = Color(0xFF9A3412),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (nextStop != null) {
-                        val stuCount = state.students.count {
-                            (it.stopId > 0 && it.stopId == nextStop.id) || it.stopName.equals(nextStop.stopName, true)
-                        }.let { if (it > 0) it else nextStop.studentCount }
-                        val distStr = formatDistanceText(nextDistMeters)
-                        val etaStr = if (nextDistMeters != null) "${estimateEtaMinutes(nextDistMeters, gps.lastSpeedKmh)} min" else nextStop.arrivalTime
+                }
+            }
+        }
+
+        // 2. LIVE GOOGLE/OSM MAP CARD (Always visible cleanly right on Home)
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                DriverGoogleMapView(
+                    busLat = busLat,
+                    busLng = busLng,
+                    busNumber = bus.busNumber,
+                    speedKmh = if (gps.isTracking) gps.lastSpeedKmh else bus.currentSpeedKmh,
+                    headingDeg = headingDeg,
+                    isTripActive = bus.tripActive,
+                    stops = stops,
+                    nextStopId = activeStop?.id,
+                    schoolCampus = dash.schoolCampus,
+                    routeCoordinates = state.roadRoute?.coordinates.orEmpty(),
+                    autoFollow = state.autoFollowBus,
+                    isSatellite = state.isSatelliteMap,
+                    zoomDeltaRequest = zoomReq,
+                    recenterNonce = recenterNonce,
+                    overviewNonce = overviewNonce,
+                    onStopSelected = { clicked ->
+                        val idx = stops.indexOfFirst { it.id == clicked.id }
+                        if (idx >= 0) manualStopOffset = idx
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Top-left Live Stop / Distance Pill
+                val nextDist = if (busLat != null && busLng != null && activeStop?.latitude != null && activeStop.longitude != null) {
+                    GpsAdaptivePolicy.haversineMeters(busLat, busLng, activeStop.latitude, activeStop.longitude)
+                } else state.roadRoute?.distanceMeters
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = EduColors.DriverNavy.copy(alpha = 0.90f)
+                ) {
+                    Text(
+                        text = if (activeStop != null) "Next: ${activeStop.stopName} · ${formatDistanceText(nextDist)}"
+                        else "Route: ${bus.routeName}",
+                        color = Color.White,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+
+                // Bottom-right Compact Map Quick Tools (Recenter, Sat, Expand)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactMapChip(Icons.Outlined.MyLocation, "Recenter") {
+                        vm.setAutoFollowBus(true)
+                        recenterNonce++
+                    }
+                    CompactMapChip(Icons.Outlined.Layers, "Map Layer") { vm.toggleSatelliteMap() }
+                    CompactMapChip(Icons.Outlined.Fullscreen, "Full Map") { vm.toggleMapExpanded(true) }
+                }
+            }
+        }
+
+        // 3. TIME-GATED SHIFT START (w/ FACE SCAN) + STOP / SCHOOL REACHED OPTIONS
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!bus.tripActive) {
+                    // Driver can only turn ON Morning Shift in the morning, or Evening Shift in the evening!
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { vm.requestShiftStartWithFaceScan("morning_pickup") },
+                            enabled = isMorning,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EduColors.DriverRoyalBlue,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Icon(Icons.Outlined.Face, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (isMorning) "Start Morning Shift" else "Morning (AM Only)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+
+                        Button(
+                            onClick = { vm.requestShiftStartWithFaceScan("afternoon_drop") },
+                            enabled = !isMorning,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EduColors.DriverAmber,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Icon(Icons.Outlined.Face, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (!isMorning) "Start Evening Shift" else "Evening (PM Only)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = vm::pauseOrResumeTrip,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (gps.isPaused) EduColors.Success else EduColors.Warning
+                            )
+                        ) {
+                            Icon(if (gps.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.PauseCircle, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (gps.isPaused) "Resume Route" else "Pause Route", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (activeStop != null) {
+                            Button(
+                                onClick = { vm.notifyStopReached(activeStop) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
+                            ) {
+                                Icon(Icons.Outlined.CheckCircle, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Stop Arrived", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Close / School Reached Options directly underneath
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (bus.tripActive) vm.confirmEndTrip(atSchool = true) else vm.openSubPage(DriverSubPage.EMERGENCY)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(if (bus.tripActive) Icons.Outlined.School else Icons.Outlined.ReportProblem, null, modifier = Modifier.size(15.dp), tint = EduColors.DriverRoyalBlue)
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (bus.tripActive) "Reached School" else "Emergency Help", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (bus.tripActive) vm.requestEndTripConfirmation() else vm.openSubPage(DriverSubPage.PICKUP_POINTS)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
+                        Icon(if (bus.tripActive) Icons.Outlined.StopCircle else Icons.Outlined.PlaceStopIconPlaceholder, null, modifier = Modifier.size(15.dp), tint = if (bus.tripActive) EduColors.Error else EduColors.Success)
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            "$distStr · ETA $etaStr · $stuCount student${if (stuCount == 1) "" else "s"}",
-                            fontSize = 11.5.sp,
-                            color = Color(0xFF334155),
-                            fontWeight = FontWeight.Medium
+                            if (bus.tripActive) "End Shift" else "View Route Stops",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (bus.tripActive) EduColors.Error else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        if (nextStop != null) vm.navigateToStop(nextStop) else vm.selectTab(DriverTab.NAVIGATION)
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
+            }
+        }
+
+        // 4. ACTIVE LOCATION STUDENTS (Photo + Name + Present [Check] + Absent)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(Icons.Outlined.Navigation, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Navigate", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (activeStop != null) "Stop: ${activeStop.stopName}" else "Assigned Students",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        color = EduColors.DriverNavy,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (stops.size > 1) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { manualStopOffset = (activeIdx - 1).coerceAtLeast(0) },
+                                enabled = activeIdx > 0,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous Stop", modifier = Modifier.size(18.dp))
+                            }
+                            Text("${activeIdx + 1}/${stops.size}", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            IconButton(
+                                onClick = { manualStopOffset = (activeIdx + 1).coerceAtMost(stops.lastIndex) },
+                                enabled = activeIdx < stops.lastIndex,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Outlined.ChevronRight, contentDescription = "Next Stop", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
+                if (activeStopStudents.isEmpty()) {
+                    Text(
+                        "No students assigned at this stop.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                } else {
+                    // Display cleanly up to 2 students without outer Home scroll; show "More in Students" chip if >2
+                    activeStopStudents.take(2).forEach { stu ->
+                        val isPresent = if (isDropTrip) stu.dropStatus == "dropped" else stu.pickupStatus == "boarded"
+                        val isAbsent = stu.pickupStatus == "absent" || stu.boardingStatus == "missing"
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RemoteAvatar(url = stu.photoUrl, fallbackText = stu.fullName, size = 32.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stu.fullName, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${stu.className} ${stu.sectionName}", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                            Button(
+                                onClick = {
+                                    vm.markStudentSafety(stu, if (isDropTrip) "drop_ok" else "pickup_ok")
+                                },
+                                enabled = !isPresent,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EduColors.Success,
+                                    disabledContainerColor = EduColors.Success.copy(alpha = 0.25f)
+                                )
+                            ) {
+                                Icon(Icons.Outlined.Check, null, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(if (isPresent) "Present" else "Present", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            OutlinedButton(
+                                onClick = { vm.markStudentSafety(stu, "missing_student") },
+                                enabled = !isPresent && !isAbsent,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(30.dp),
+                                border = BorderStroke(1.dp, if (isAbsent) EduColors.Error else Color(0xFFFCA5A5))
+                            ) {
+                                Text("Absent", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = EduColors.Error)
+                            }
+                        }
+                    }
+                    if (activeStopStudents.size > 2) {
+                        Text(
+                            "+${activeStopStudents.size - 2} more student(s) at this stop — view in Students tab",
+                            fontSize = 10.5.sp,
+                            color = EduColors.DriverRoyalBlue,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { vm.selectTab(DriverTab.STUDENTS) }
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-@Composable
-private fun CompactMetricBox(title: String, value: String, color: Color, modifier: Modifier = Modifier) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, color = color, maxLines = 1)
-            Text(title, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
-    }
-}
+private val Icons.Outlined.PlaceStopIconPlaceholder: ImageVector
+    get() = Icons.Outlined.LocationOn
 
 @Composable
-private fun QuickActionTile(
-    label: String,
-    icon: ImageVector,
-    tint: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Card(
+private fun CompactMapChip(icon: ImageVector, desc: String, onClick: () -> Unit) {
+    Surface(
         onClick = onClick,
-        modifier = modifier.height(66.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+        shape = CircleShape,
+        color = Color.White.copy(alpha = 0.94f),
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, Color(0xFFDCE6F7)),
+        modifier = Modifier.size(34.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Surface(shape = CircleShape, color = tint.copy(alpha = 0.12f), modifier = Modifier.size(28.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(16.dp))
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = desc, tint = EduColors.DriverNavy, modifier = Modifier.size(18.dp))
         }
     }
 }
 
 // =========================================================================
-// 2. LIVE GOOGLE MAPS + TURN-BY-TURN NAVIGATION SCREEN
+// EXPANDED FULL-SCREEN MAP OVERLAY (Turn-by-Turn, Zoom, Marker Info)
 // =========================================================================
 @Composable
-private fun DriverNavigationScreen(
-    state: DriverUiState,
-    gps: GpsTelemetryState,
-    vm: DriverViewModel
-) {
+private fun FullScreenMapOverlay(state: DriverUiState, gps: GpsTelemetryState, vm: DriverViewModel) {
     val ctx = LocalContext.current
     val dash = state.dashboard
     val bus = dash.bus
@@ -896,10 +990,7 @@ private fun DriverNavigationScreen(
     val speedKmh = if (gps.isTracking) gps.lastSpeedKmh else bus.currentSpeedKmh
     val headingDeg = if (gps.isTracking) gps.lastHeadingDeg else bus.currentHeadingDeg
 
-    val nextStop = state.selectedStopForNav
-        ?: stops.firstOrNull { !it.completedToday }
-        ?: stops.firstOrNull()
-
+    val nextStop = state.selectedStopForNav ?: stops.firstOrNull { !it.completedToday } ?: stops.firstOrNull()
     var tappedStop by remember { mutableStateOf<RouteStopItem?>(null) }
     var zoomReq by remember { mutableStateOf(0 to 0) }
     var recenterNonce by remember { mutableIntStateOf(0) }
@@ -910,10 +1001,9 @@ private fun DriverNavigationScreen(
         GpsAdaptivePolicy.haversineMeters(busLat, busLng, nextStop.latitude, nextStop.longitude)
     } else null
     val displayDist = road?.distanceMeters ?: fallbackDist
-    val displayEtaMin = if (road != null) (road.durationSeconds / 60.0).toInt().coerceAtLeast(1)
-    else estimateEtaMinutes(displayDist, speedKmh)
+    val displayEtaMin = if (road != null) (road.durationSeconds / 60.0).toInt().coerceAtLeast(1) else estimateEtaMinutes(displayDist, speedKmh)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         DriverGoogleMapView(
             busLat = busLat,
             busLng = busLng,
@@ -930,233 +1020,89 @@ private fun DriverNavigationScreen(
             zoomDeltaRequest = zoomReq,
             recenterNonce = recenterNonce,
             overviewNonce = overviewNonce,
-            onStopSelected = { clicked -> tappedStop = clicked },
+            onStopSelected = { tappedStop = it },
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top Turn-by-Turn Instruction Banner
         Card(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(12.dp),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = EduColors.DriverNavy.copy(alpha = 0.96f)),
-            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+            colors = CardDefaults.cardColors(containerColor = EduColors.DriverNavy.copy(alpha = 0.96f))
         ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = EduColors.DriverRoyalBlue,
-                    modifier = Modifier.size(40.dp)
-                ) {
+            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = RoundedCornerShape(10.dp), color = EduColors.DriverRoyalBlue, modifier = Modifier.size(38.dp)) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.TurnRight, null, tint = Color.White, modifier = Modifier.size(24.dp))
+                        Icon(Icons.Outlined.TurnRight, null, tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (nextStop != null) "NEXT STOP: ${nextStop.stopName}" else "DESTINATION: ${dash.schoolCampus.name}",
+                        if (nextStop != null) "NEXT: ${nextStop.stopName}" else dash.schoolCampus.name,
                         color = Color(0xFF93C5FD),
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = road?.nextInstruction ?: if (nextStop != null) "Head toward ${nextStop.stopName}" else "Follow route to campus",
+                        road?.nextInstruction ?: "Follow route toward stop",
                         color = Color.White,
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 1
                     )
-                    val speedStr = String.format(Locale.US, "%.0f km/h", speedKmh)
                     Text(
-                        text = "Distance: ${formatDistanceText(displayDist)} · ETA: $displayEtaMin min · $speedStr",
+                        "${formatDistanceText(displayDist)} · ETA $displayEtaMin min · ${String.format(Locale.US, "%.0f km/h", speedKmh)}",
                         color = Color(0xFFE2E8F0),
-                        fontSize = 11.5.sp
+                        fontSize = 11.sp
                     )
+                }
+                IconButton(onClick = { vm.toggleMapExpanded(false) }) {
+                    Icon(Icons.Outlined.FullscreenExit, contentDescription = "Close Map", tint = Color.White)
                 }
             }
         }
 
-        // Right-side Map Controls (Auto-follow, Satellite, Overview, Recenter, Zoom +/-)
         Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 10.dp),
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            MapControlFab(
-                icon = Icons.Outlined.MyLocation,
-                tint = if (state.autoFollowBus) EduColors.DriverRoyalBlue else EduColors.DriverNavy,
-                desc = "Recenter"
-            ) {
-                vm.setAutoFollowBus(true)
-                recenterNonce++
-            }
-            MapControlFab(icon = Icons.Outlined.Route, tint = EduColors.DriverNavy, desc = "Route Overview") {
-                vm.setAutoFollowBus(false)
-                overviewNonce++
-            }
-            MapControlFab(
-                icon = Icons.Outlined.Layers,
-                tint = if (state.isSatelliteMap) EduColors.DriverRoyalBlue else EduColors.DriverNavy,
-                desc = "Satellite View"
-            ) { vm.toggleSatelliteMap() }
-            MapControlFab(icon = Icons.Outlined.ZoomIn, tint = EduColors.DriverNavy, desc = "Zoom In") {
-                zoomReq = (zoomReq.first + 1) to 1
-            }
-            MapControlFab(icon = Icons.Outlined.ZoomOut, tint = EduColors.DriverNavy, desc = "Zoom Out") {
-                zoomReq = (zoomReq.first + 1) to -1
-            }
+            CompactMapChip(Icons.Outlined.MyLocation, "Recenter") { vm.setAutoFollowBus(true); recenterNonce++ }
+            CompactMapChip(Icons.Outlined.Route, "Overview") { vm.setAutoFollowBus(false); overviewNonce++ }
+            CompactMapChip(Icons.Outlined.Layers, "Satellite") { vm.toggleSatelliteMap() }
+            CompactMapChip(Icons.Outlined.ZoomIn, "Zoom In") { zoomReq = (zoomReq.first + 1) to 1 }
+            CompactMapChip(Icons.Outlined.ZoomOut, "Zoom Out") { zoomReq = (zoomReq.first + 1) to -1 }
         }
 
-        // Bottom Card: Marker Info Popup OR Active Trip / Next Stop Controls
         val cardStop = tappedStop ?: nextStop
-        Card(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(12.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-            border = BorderStroke(1.dp, Color(0xFFDCE6F7))
-        ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (cardStop != null) {
-                    val stopDist = if (busLat != null && busLng != null && cardStop.latitude != null && cardStop.longitude != null) {
-                        GpsAdaptivePolicy.haversineMeters(busLat, busLng, cardStop.latitude, cardStop.longitude)
-                    } else null
-                    val stuCount = state.students.count {
-                        (it.stopId > 0 && it.stopId == cardStop.id) || it.stopName.equals(cardStop.stopName, true)
-                    }.let { if (it > 0) it else cardStop.studentCount }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    cardStop.stopName,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.5.sp,
-                                    color = EduColors.DriverNavy,
-                                    maxLines = 1
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                StatusChip(
-                                    label = if (cardStop.completedToday) "Completed" else "#${cardStop.sequenceOrder}",
-                                    color = if (cardStop.completedToday) EduColors.Success else EduColors.DriverRoyalBlue
-                                )
-                            }
-                            Text(
-                                "Scheduled: ${cardStop.arrivalTime} · $stuCount students · ${formatDistanceText(stopDist)}",
-                                fontSize = 11.5.sp,
-                                color = Color(0xFF475569)
-                            )
-                        }
-                        if (tappedStop != null) {
-                            IconButton(onClick = { tappedStop = null }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
-                            }
-                        }
+        if (cardStop != null) {
+            Card(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(cardStop.stopName, fontWeight = FontWeight.Bold, color = EduColors.DriverNavy)
+                        Text("Time: ${cardStop.arrivalTime} · ${cardStop.studentCount} students", fontSize = 11.5.sp, color = Color(0xFF475569))
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = {
-                                if (cardStop.latitude != null && cardStop.longitude != null) {
-                                    openExternalGoogleMaps(ctx, cardStop.latitude, cardStop.longitude, cardStop.stopName)
-                                }
-                            },
-                            modifier = Modifier.weight(1f).height(38.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Outlined.Navigation, null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("G-Maps", fontSize = 11.5.sp)
+                    OutlinedButton(onClick = {
+                        if (cardStop.latitude != null && cardStop.longitude != null) {
+                            openExternalGoogleMaps(ctx, cardStop.latitude, cardStop.longitude, cardStop.stopName)
                         }
-                        Button(
-                            onClick = {
-                                vm.notifyStopReached(cardStop)
-                                tappedStop = null
-                            },
-                            modifier = Modifier.weight(1f).height(38.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EduColors.Success)
-                        ) {
-                            Icon(Icons.Outlined.CheckCircle, null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Mark Arrived", fontSize = 11.5.sp)
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val modeColor = when (gps.batteryMode) {
-                        GpsBatteryMode.HIGH_ACCURACY -> EduColors.Success
-                        GpsBatteryMode.BALANCED_STATIONARY -> EduColors.DriverRoyalBlue
-                        GpsBatteryMode.PAUSED -> EduColors.Warning
-                        GpsBatteryMode.STOPPED -> Color(0xFF64748B)
-                    }
-                    Text(
-                        text = if (gps.isTracking) "GPS ±${gps.lastAccuracyMeters.toInt()}m · ${gps.batteryMode.label}" else "Trip Idle",
-                        fontSize = 10.5.sp,
-                        color = modeColor,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (bus.tripActive) {
-                        OutlinedButton(
-                            onClick = vm::pauseOrResumeTrip,
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) { Text(if (gps.isPaused) "Resume" else "Pause", fontSize = 11.sp) }
-                        Button(
-                            onClick = vm::requestEndTripConfirmation,
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EduColors.Error)
-                        ) { Text("End Trip", fontSize = 11.sp) }
-                    } else {
-                        Button(
-                            onClick = { vm.startTrip("morning_pickup") },
-                            modifier = Modifier.height(34.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
-                        ) { Text("Start Trip", fontSize = 11.5.sp) }
-                    }
+                    }) { Text("G-Maps", fontSize = 11.5.sp) }
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = { vm.notifyStopReached(cardStop); tappedStop = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = EduColors.Success)
+                    ) { Text("Arrived", fontSize = 11.5.sp) }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MapControlFab(icon: ImageVector, tint: Color, desc: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = Color.White,
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-        modifier = Modifier.size(40.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -1164,9 +1110,7 @@ private fun MapControlFab(icon: ImageVector, tint: Color, desc: String, onClick:
 private fun openExternalGoogleMaps(context: Context, lat: Double, lng: Double, label: String) {
     val gmmIntentUri = Uri.parse("google.navigation:q=$lat,$lng")
     val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri).setPackage("com.google.android.apps.maps")
-    runCatching {
-        context.startActivity(mapIntent)
-    }.onFailure {
+    runCatching { context.startActivity(mapIntent) }.onFailure {
         runCatching {
             val fallback = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$lat,$lng(${Uri.encode(label)})")
             context.startActivity(Intent(Intent.ACTION_VIEW, fallback))
@@ -1175,7 +1119,7 @@ private fun openExternalGoogleMaps(context: Context, lat: Double, lng: Double, l
 }
 
 // =========================================================================
-// 3. STUDENTS SCREEN — Filters, Pickup & Drop Status, Call & Assign Location
+// 2. STUDENTS TAB — Search, Photo/Class List, Gated "+ Add Student" w/ Face Scan
 // =========================================================================
 @Composable
 private fun DriverStudentsScreen(
@@ -1183,10 +1127,11 @@ private fun DriverStudentsScreen(
     onCallParent: (studentName: String, phone: String) -> Unit,
     vm: DriverViewModel
 ) {
+    val bus = state.dashboard.bus
+    val addUnlocked = bus.tripActive && bus.canAssignStudentLocation
     val classOptions = remember(state.students) {
         listOf("All") + state.students.map { it.className.trim() }.filter { it.isNotBlank() }.distinct()
     }
-    val statusOptions = listOf("All", "Pending", "Boarded", "Dropped", "Absent")
 
     val filtered = state.students.filter { st ->
         val qOk = state.manifestSearch.isBlank() ||
@@ -1194,64 +1139,62 @@ private fun DriverStudentsScreen(
             st.admissionNo.contains(state.manifestSearch, ignoreCase = true) ||
             st.stopName.contains(state.manifestSearch, ignoreCase = true)
         val cOk = state.selectedClassFilter == "All" || st.className.equals(state.selectedClassFilter, ignoreCase = true)
-        val sOk = when (state.selectedStatusFilter) {
-            "Pending" -> st.pickupStatus == "pending" && st.dropStatus == "pending"
-            "Boarded" -> st.pickupStatus == "boarded"
-            "Dropped" -> st.dropStatus == "dropped"
-            "Absent" -> st.pickupStatus == "absent" || st.boardingStatus == "missing"
-            else -> true
-        }
-        qOk && cOk && sOk
+        qOk && cOk
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header + Search + Assign Button
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Assigned Students (${filtered.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("Bus ${state.dashboard.bus.busNumber} · ${state.dashboard.bus.routeName}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text("Bus Students (${filtered.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            "Bus ${bus.busNumber} · ${bus.routeName}",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                     }
-                    if (state.dashboard.bus.canAssignStudentLocation) {
-                        Button(
-                            onClick = vm::openAssignStudentSheet,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier.height(34.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
-                        ) {
-                            Icon(Icons.Outlined.EditLocationAlt, null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Assign Stop", fontSize = 11.5.sp)
-                        }
+                    Button(
+                        onClick = vm::openAssignStudentSheet,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(36.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (addUnlocked) EduColors.DriverRoyalBlue else Color(0xFF64748B)
+                        )
+                    ) {
+                        Icon(Icons.Outlined.PersonAdd, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Add Student", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
+                }
+
+                if (!addUnlocked) {
+                    Text(
+                        text = if (!bus.tripActive) "Note: Start active Morning/Evening shift to unlock Add Student."
+                        else "Note: Admin permission disabled for adding students to this bus.",
+                        fontSize = 11.sp,
+                        color = EduColors.DriverAmber,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
                 OutlinedTextField(
                     value = state.manifestSearch,
                     onValueChange = vm::updateManifestSearch,
-                    placeholder = { Text("Search name, ID or stop...", fontSize = 13.sp) },
+                    placeholder = { Text("Search assigned student name, ID or stop...", fontSize = 13.sp) },
                     leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    statusOptions.forEach { st ->
-                        FilterChip(
-                            selected = state.selectedStatusFilter == st,
-                            onClick = { vm.updateStatusFilter(st) },
-                            label = { Text(st, fontSize = 11.5.sp) }
-                        )
-                    }
-                    if (classOptions.size > 2) {
-                        classOptions.drop(1).forEach { cls ->
+                if (classOptions.size > 2) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        classOptions.forEach { cls ->
                             FilterChip(
                                 selected = state.selectedClassFilter == cls,
-                                onClick = {
-                                    vm.updateClassFilter(if (state.selectedClassFilter == cls) "All" else cls)
-                                },
+                                onClick = { vm.updateClassFilter(cls) },
                                 label = { Text(cls, fontSize = 11.5.sp) }
                             )
                         }
@@ -1265,7 +1208,7 @@ private fun DriverStudentsScreen(
                 EmptyStateCard(
                     icon = Icons.Outlined.Groups,
                     title = "No matching students",
-                    description = "Students assigned to Bus ${state.dashboard.bus.busNumber} appear here."
+                    description = "Students assigned to Bus ${bus.busNumber} appear here."
                 )
             }
         } else {
@@ -1286,7 +1229,7 @@ private fun DriverStudentsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    "Stop: ${st.stopName} (${st.pickupTime})",
+                                    "Stop: ${st.stopName}",
                                     fontSize = 11.5.sp,
                                     color = EduColors.DriverRoyalBlue,
                                     fontWeight = FontWeight.Medium
@@ -1300,34 +1243,6 @@ private fun DriverStudentsScreen(
                         }
 
                         Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusChip(
-                                label = "Pickup: ${st.pickupStatus.replaceFirstChar { it.uppercase() }}",
-                                color = when (st.pickupStatus) {
-                                    "boarded" -> EduColors.Success
-                                    "absent" -> EduColors.Error
-                                    else -> EduColors.Warning
-                                }
-                            )
-                            StatusChip(
-                                label = "Drop: ${st.dropStatus.replaceFirstChar { it.uppercase() }}",
-                                color = if (st.dropStatus == "dropped") EduColors.DriverRoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        if (!st.pickupAddress.isNullOrBlank() || st.pickupLat != null) {
-                            val gpsLine = st.pickupAddress.ifBlank {
-                                String.format(Locale.US, "GPS %.4f, %.4f", st.pickupLat, st.pickupLng)
-                            }
-                            Text(
-                                "Location: $gpsLine",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-
-                        Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 onClick = { vm.markStudentSafety(st, "pickup_ok") },
@@ -1335,7 +1250,11 @@ private fun DriverStudentsScreen(
                                 modifier = Modifier.weight(1f).height(34.dp),
                                 contentPadding = PaddingValues(horizontal = 6.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = EduColors.Success)
-                            ) { Text(if (st.pickupStatus == "boarded") "Boarded" else "Board", fontSize = 11.sp) }
+                            ) {
+                                Icon(Icons.Outlined.Check, null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (st.pickupStatus == "boarded") "Present" else "Present", fontSize = 11.5.sp)
+                            }
 
                             Button(
                                 onClick = { vm.markStudentSafety(st, "drop_ok") },
@@ -1343,22 +1262,14 @@ private fun DriverStudentsScreen(
                                 modifier = Modifier.weight(1f).height(34.dp),
                                 contentPadding = PaddingValues(horizontal = 6.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverAmber)
-                            ) { Text(if (st.dropStatus == "dropped") "Dropped" else "Drop OK", fontSize = 11.sp) }
+                            ) { Text(if (st.dropStatus == "dropped") "Dropped" else "Drop OK", fontSize = 11.5.sp) }
 
                             OutlinedButton(
                                 onClick = { vm.markStudentSafety(st, "missing_student") },
                                 enabled = st.pickupStatus != "absent",
                                 modifier = Modifier.weight(1f).height(34.dp),
                                 contentPadding = PaddingValues(horizontal = 6.dp)
-                            ) { Text("Absent", fontSize = 11.sp) }
-
-                            if (state.dashboard.bus.canAssignStudentLocation) {
-                                OutlinedButton(
-                                    onClick = { vm.openLocationEditorForAssigned(st) },
-                                    modifier = Modifier.height(34.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp)
-                                ) { Icon(Icons.Outlined.EditLocationAlt, null, modifier = Modifier.size(15.dp)) }
-                            }
+                            ) { Text("Absent", fontSize = 11.5.sp, color = EduColors.Error) }
                         }
                     }
                 }
@@ -1368,7 +1279,120 @@ private fun DriverStudentsScreen(
 }
 
 // =========================================================================
-// 4. PROFILE SCREEN — Details, License, Settings, Operations & Logout
+// 3. HISTORY TAB — Trips, Pickup/Drop Stop Logs & Emergency Help
+// =========================================================================
+@Composable
+private fun DriverHistoryTabScreen(state: DriverUiState, vm: DriverViewModel) {
+    val dash = state.dashboard
+    LazyColumn(
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            EnterpriseCard {
+                Text("Today's Summary · Bus ${dash.bus.busNumber}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    HistoryStatTile("Stops", "${dash.stops.size}")
+                    HistoryStatTile("Students", "${dash.totalStudents}")
+                    HistoryStatTile("Present", "${dash.boardedToday}", EduColors.Success)
+                    HistoryStatTile("Dropped", "${dash.droppedToday}", EduColors.DriverAmber)
+                }
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { vm.openSubPage(DriverSubPage.PICKUP_POINTS) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Pickup Stops", fontSize = 12.sp) }
+                OutlinedButton(
+                    onClick = { vm.openSubPage(DriverSubPage.DROP_POINTS) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Drop Stops", fontSize = 12.sp) }
+                OutlinedButton(
+                    onClick = { vm.openSubPage(DriverSubPage.EMERGENCY) },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Emergency", fontSize = 12.sp, color = EduColors.Error) }
+            }
+        }
+
+        item {
+            Text("Recent Trip Logs", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+        }
+
+        if (dash.recentTrips.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    icon = Icons.Outlined.History,
+                    title = "No trip logs yet",
+                    description = "Completed morning and evening trips will appear here."
+                )
+            }
+        } else {
+            items(dash.recentTrips, key = { it.id }) { trip ->
+                EnterpriseCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = CircleShape,
+                            color = EduColors.DriverRoyalBlue.copy(alpha = 0.12f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.DirectionsBus, null, tint = EduColors.DriverRoyalBlue, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (trip.tripType == "afternoon_drop") "Evening Drop Shift" else "Morning Pickup Shift",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                "Start: ${trip.startedAt}" + if (trip.endedAt.isNotBlank()) "\nEnd: ${trip.endedAt}" else "",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            StatusChip(
+                                label = trip.status.replaceFirstChar { it.uppercase() },
+                                color = if (trip.status == "active") EduColors.Success else EduColors.DriverRoyalBlue
+                            )
+                            if (trip.durationMinutes > 0 || trip.distanceKm > 0) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    buildString {
+                                        if (trip.distanceKm > 0) append(String.format(Locale.US, "%.1f km", trip.distanceKm))
+                                        if (trip.durationMinutes > 0) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("${trip.durationMinutes} min")
+                                        }
+                                    },
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryStatTile(label: String, value: String, color: Color = EduColors.DriverRoyalBlue) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = color)
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// =========================================================================
+// 4. PROFILE TAB — Driver Info, Settings, Operations & Logout
 // =========================================================================
 @Composable
 private fun DriverProfileScreen(
@@ -1393,7 +1417,6 @@ private fun DriverProfileScreen(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Profile Header
         item {
             EnterpriseCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1404,22 +1427,14 @@ private fun DriverProfileScreen(
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            drv.fullName.ifBlank { state.session.user.fullName },
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 17.sp
-                        )
+                        Text(drv.fullName.ifBlank { state.session.user.fullName }, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         Text(
                             "Driver ID: ${drv.employeeId.ifBlank { state.session.user.employeeId.ifBlank { "DRV-${state.session.user.id}" } }}",
                             fontSize = 12.sp,
                             color = EduColors.DriverRoyalBlue,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            "Mobile: ${drv.phone.ifBlank { state.session.user.phone.ifBlank { "-" } }}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("Mobile: ${drv.phone.ifBlank { state.session.user.phone.ifBlank { "-" } }}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
@@ -1431,7 +1446,6 @@ private fun DriverProfileScreen(
             }
         }
 
-        // Settings
         item {
             EnterpriseCard {
                 Text("App Settings & Permissions", fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -1460,41 +1474,34 @@ private fun DriverProfileScreen(
                         Text("GPS & Background Location", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         Text(
                             if (fineLocationGranted && backgroundLocationGranted) "All-time GPS granted · ${gps.batteryMode.label}"
-                            else if (fineLocationGranted) "Foreground GPS granted · Allow all time for closed app"
+                            else if (fineLocationGranted) "Foreground GPS granted · Allow all time"
                             else "GPS permission required",
                             fontSize = 11.sp,
                             color = if (fineLocationGranted && backgroundLocationGranted) EduColors.Success else EduColors.DriverAmber
                         )
                     }
-                    TextButton(onClick = {
-                        onRequestPermissions()
-                        onRefreshPermissions()
-                    }) { Text("Configure") }
+                    TextButton(onClick = { onRequestPermissions(); onRefreshPermissions() }) { Text("Configure") }
                     TextButton(onClick = {
                         runCatching {
-                            ctx.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null))
-                            )
+                            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)))
                         }
-                    }) { Text("App Settings") }
+                    }) { Text("Settings") }
                 }
             }
         }
 
-        // Driver Operations & Security Links
         item {
             EnterpriseCard {
                 Text("Driver Operations & Security", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Spacer(Modifier.height(4.dp))
                 ProfileActionRow(Icons.Outlined.Lock, "Change Password", "Update your driver login password", onOpenChangePassword)
                 ProfileActionRow(Icons.Outlined.LocalGasStation, "Fuel & Maintenance (${state.expenses.size})", "Log diesel, repair & toll expenses", onOpenExpenses)
-                ProfileActionRow(Icons.Outlined.EventNote, "Leave Requests (${state.leaves.size})", "Apply for leave & view approvals", onOpenLeaves)
-                ProfileActionRow(Icons.Outlined.ReceiptLong, "Salary Slips (${state.salarySlips.size})", "View monthly payroll records", onOpenSalary)
+                ProfileActionRow(Icons.AutoMirrored.Outlined.EventNote, "Leave Requests (${state.leaves.size})", "Apply for leave & view approvals", onOpenLeaves)
+                ProfileActionRow(Icons.AutoMirrored.Outlined.ReceiptLong, "Salary Slips (${state.salarySlips.size})", "View monthly payroll records", onOpenSalary)
                 ProfileActionRow(Icons.Outlined.Security, "Active Sessions (${state.sessions.size})", "Signed-in mobile devices", onOpenSessions)
             }
         }
 
-        // Logout Button
         item {
             Button(
                 onClick = vm::requestLogout,
@@ -1512,12 +1519,7 @@ private fun DriverProfileScreen(
 
 @Composable
 private fun ProfileMetaRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -1526,10 +1528,7 @@ private fun ProfileMetaRow(label: String, value: String) {
 @Composable
 private fun ProfileActionRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(shape = RoundedCornerShape(10.dp), color = EduColors.DriverRoyalBlue.copy(alpha = 0.1f), modifier = Modifier.size(36.dp)) {
@@ -1542,12 +1541,12 @@ private fun ProfileActionRow(icon: ImageVector, title: String, subtitle: String,
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
             Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Icon(Icons.Outlined.Badge, null, tint = Color.Transparent)
+        Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 // =========================================================================
-// 5. BOTTOM SHEET MODALS (Student Assign / GPS Editor / Expenses / Leaves / Slips)
+// 5. BOTTOM SHEET MODALS (Prefix Add Student -> Face Scan -> Location Submit)
 // =========================================================================
 @Composable
 private fun StudentAssignmentSheetContent(state: DriverUiState, vm: DriverViewModel) {
@@ -1557,16 +1556,16 @@ private fun StudentAssignmentSheetContent(state: DriverUiState, vm: DriverViewMo
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Assign Student Pickup & Drop Stop", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text("Add Student to Bus & Route", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         Text(
-            "Bus ${state.dashboard.bus.busNumber} · Route ${state.dashboard.bus.routeName}",
+            "Type starting letters (e.g. 'Din') to list matching students, scan their face, and set Location Name.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         OutlinedTextField(
             value = state.lookupQuery,
             onValueChange = vm::searchStudentsForAssignment,
-            placeholder = { Text("Search student name, admission no or phone...") },
+            placeholder = { Text("Type student name prefix (e.g. Din)...") },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -1578,18 +1577,39 @@ private fun StudentAssignmentSheetContent(state: DriverUiState, vm: DriverViewMo
             modifier = Modifier.height(340.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(state.lookupResults, key = { it.studentId }) { stu ->
-                EnterpriseCard(onClick = { vm.openLocationEditor(stu) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(stu.fullName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("${stu.className} ${stu.sectionName} · ${stu.admissionNo}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (stu.busNumber.isNotBlank()) {
-                                Text("Currently: ${stu.busNumber} (${stu.stopName})", fontSize = 11.sp, color = EduColors.DriverRoyalBlue)
+            if (state.lookupResults.isEmpty() && !state.isSearchingLookup) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Outlined.Groups,
+                        title = "No matching students",
+                        description = if (state.lookupQuery.isBlank()) "Enter the starting letters of a student's name." else "No active students start with '${state.lookupQuery}'."
+                    )
+                }
+            } else {
+                items(state.lookupResults, key = { it.studentId }) { stu ->
+                    EnterpriseCard(onClick = { vm.startStudentFaceScan(stu) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RemoteAvatar(url = stu.photoUrl, fallbackText = stu.fullName, size = 44.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(stu.fullName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(
+                                    "${stu.className} ${stu.sectionName} · ${stu.admissionNo}",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (stu.busNumber.isNotBlank()) {
+                                    Text("Bus: ${stu.busNumber} (${stu.stopName})", fontSize = 11.sp, color = EduColors.DriverRoyalBlue)
+                                }
                             }
-                        }
-                        Button(onClick = { vm.openLocationEditor(stu) }) {
-                            Text("Select", fontSize = 12.sp)
+                            Button(
+                                onClick = { vm.startStudentFaceScan(stu) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Face, null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Scan", fontSize = 11.5.sp)
+                            }
                         }
                     }
                 }
@@ -1603,6 +1623,7 @@ private fun StudentAssignmentSheetContent(state: DriverUiState, vm: DriverViewMo
 private fun StudentLocationEditorSheetContent(state: DriverUiState, vm: DriverViewModel) {
     val ed = state.locationEditor
     val student = ed.student ?: return
+    val bus = state.dashboard.bus
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1610,92 +1631,68 @@ private fun StudentLocationEditorSheetContent(state: DriverUiState, vm: DriverVi
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Set Pickup & Drop Location", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        Text("${student.fullName} · ${student.className} ${student.sectionName}", fontSize = 12.5.sp, color = EduColors.DriverRoyalBlue)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RemoteAvatar(url = student.photoUrl, fallbackText = student.fullName, size = 44.dp)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text("Face Verified · Assign Location", fontWeight = FontWeight.Bold, fontSize = 15.5.sp, color = EduColors.Success)
+                Text("${student.fullName} · ${student.className} ${student.sectionName}", fontSize = 12.5.sp, color = EduColors.DriverNavy, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        OutlinedTextField(
+            value = ed.pickupAddress,
+            onValueChange = { v -> vm.updateLocationEditor { it.copy(pickupAddress = v, dropAddress = v) } },
+            label = { Text("Location Name / Bus Stop *") },
+            placeholder = { Text("e.g. Nangli Circle / Main Gate") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         if (state.dashboard.stops.isNotEmpty()) {
-            Text("Assigned Route Stop", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Or pick an existing route stop:", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.dashboard.stops.forEach { stop ->
                     FilterChip(
                         selected = ed.selectedStopId == stop.id,
-                        onClick = { vm.updateLocationEditor { it.copy(selectedStopId = stop.id) } },
+                        onClick = {
+                            vm.updateLocationEditor {
+                                it.copy(selectedStopId = stop.id, pickupAddress = stop.stopName, dropAddress = stop.stopName)
+                            }
+                        },
                         label = { Text(stop.stopName, fontSize = 11.5.sp) }
                     )
                 }
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { vm.captureCurrentGpsForEditor(GpsCaptureTarget.PICKUP) },
-                enabled = !ed.isCapturingGps,
-                modifier = Modifier.weight(1f)
-            ) { Text("Capture Pickup GPS", fontSize = 11.5.sp) }
-            OutlinedButton(
-                onClick = { vm.captureCurrentGpsForEditor(GpsCaptureTarget.DROP) },
-                enabled = !ed.isCapturingGps,
-                modifier = Modifier.weight(1f)
-            ) { Text("Capture Drop GPS", fontSize = 11.5.sp) }
+        OutlinedButton(
+            onClick = { vm.captureCurrentGpsForEditor(GpsCaptureTarget.PICKUP) },
+            enabled = !ed.isCapturingGps,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Outlined.GpsFixed, null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (ed.pickupLatText.isNotBlank()) "GPS Captured: ${ed.pickupLatText}, ${ed.pickupLngText} (Tap to refresh)"
+                else "Capture Current Bus GPS",
+                fontSize = 11.5.sp
+            )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = ed.pickupLatText,
-                onValueChange = { v -> vm.updateLocationEditor { it.copy(pickupLatText = v) } },
-                label = { Text("Pickup Lat") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = ed.pickupLngText,
-                onValueChange = { v -> vm.updateLocationEditor { it.copy(pickupLngText = v) } },
-                label = { Text("Pickup Lng") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        OutlinedTextField(
-            value = ed.pickupAddress,
-            onValueChange = { v -> vm.updateLocationEditor { it.copy(pickupAddress = v) } },
-            label = { Text("Pickup Landmark / Address") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+        Text(
+            "Submitting assigns ${student.fullName} to Bus ${bus.busNumber} (${bus.routeName}) and sends a bus assignment notification to the student.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = ed.dropLatText,
-                onValueChange = { v -> vm.updateLocationEditor { it.copy(dropLatText = v) } },
-                label = { Text("Drop Lat") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = ed.dropLngText,
-                onValueChange = { v -> vm.updateLocationEditor { it.copy(dropLngText = v) } },
-                label = { Text("Drop Lng") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        OutlinedTextField(
-            value = ed.dropAddress,
-            onValueChange = { v -> vm.updateLocationEditor { it.copy(dropAddress = v) } },
-            label = { Text("Drop Landmark / Address") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+
         Button(
             onClick = vm::saveStudentLocationAssignment,
             enabled = !ed.isSaving,
             modifier = Modifier.fillMaxWidth().height(46.dp),
             colors = ButtonDefaults.buttonColors(containerColor = EduColors.DriverRoyalBlue)
         ) {
-            Text(if (ed.isSaving) "Saving..." else "Save Student Stop & Location")
+            Text(if (ed.isSaving) "Assigning & Notifying..." else "Submit & Notify Student", fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(14.dp))
     }
@@ -1711,10 +1708,7 @@ private fun ExpensesModalContent(state: DriverUiState, vm: DriverViewModel) {
     var notes by remember { mutableStateOf("") }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Fuel & Maintenance Logs", fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -1735,10 +1729,7 @@ private fun ExpensesModalContent(state: DriverUiState, vm: DriverViewModel) {
         Button(
             onClick = {
                 vm.addExpense(category, amount, liters, odo, vendor, notes)
-                amount = ""
-                liters = ""
-                odo = ""
-                notes = ""
+                amount = ""; liters = ""; odo = ""; notes = ""
             },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1770,10 +1761,7 @@ private fun LeavesModalContent(state: DriverUiState, vm: DriverViewModel) {
     var reason by remember { mutableStateOf("") }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Driver Leave Requests", fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -1784,10 +1772,7 @@ private fun LeavesModalContent(state: DriverUiState, vm: DriverViewModel) {
         OutlinedTextField(value = type, onValueChange = { type = it }, label = { Text("Leave Type") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = reason, onValueChange = { reason = it }, label = { Text("Reason") }, modifier = Modifier.fillMaxWidth())
         Button(
-            onClick = {
-                vm.applyLeave(from, to, type, reason)
-                reason = ""
-            },
+            onClick = { vm.applyLeave(from, to, type, reason); reason = "" },
             modifier = Modifier.fillMaxWidth()
         ) { Text("Submit Leave Application") }
 
@@ -1809,10 +1794,7 @@ private fun LeavesModalContent(state: DriverUiState, vm: DriverViewModel) {
 @Composable
 private fun SalarySlipsModalContent(state: DriverUiState) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("My Salary Slips", fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -1838,10 +1820,7 @@ private fun SalarySlipsModalContent(state: DriverUiState) {
 @Composable
 private fun SessionsModalContent(state: DriverUiState) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Active Signed-In Sessions", fontWeight = FontWeight.Bold, fontSize = 16.sp)
