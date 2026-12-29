@@ -396,8 +396,14 @@ class DriverRepository(
         if (url.isBlank() || !url.startsWith("http")) return@withContext null
         runCatching {
             val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 6000
-            conn.readTimeout = 8000
+            conn.instanceFollowRedirects = true
+            conn.connectTimeout = 8000
+            conn.readTimeout = 10000
+            conn.setRequestProperty("Accept", "image/*")
+            val tok = tokenStore.getAccessToken().orEmpty()
+            if (tok.isNotBlank()) {
+                conn.setRequestProperty("Authorization", "Bearer $tok")
+            }
             conn.doInput = true
             conn.connect()
             if (conn.responseCode in 200..299) {

@@ -882,22 +882,34 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             _uiState.update { it.copy(faceScanVerifying = true, faceScanError = null) }
-            val liveVec = faceEngine.extractDescriptorFromJpegBytes(jpegBytes)
-            if (liveVec == null) {
-                _uiState.update {
-                    it.copy(
-                        faceScanVerifying = false,
-                        faceScanError = "Could not extract facial landmarks cleanly. Face camera straight in bright light and retry."
-                    )
+            val liveOutcome = faceEngine.extractDescriptorDetailed(jpegBytes)
+            val liveVec = when (liveOutcome) {
+                is FaceExtractOutcome.Success -> liveOutcome.descriptor
+                is FaceExtractOutcome.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            faceScanVerifying = false,
+                            faceScanError = liveOutcome.reason
+                        )
+                    }
+                    return@launch
                 }
-                return@launch
             }
 
             when (req) {
                 is FaceScanRequest.DriverShiftStart -> {
                     val profileRes = repo.fetchDriverFaceProfile()
-                    val profile = (profileRes as? ApiResult.Success)?.data
-                    if (profile != null && !profile.hasAnyFaceSource) {
+                    if (profileRes is ApiResult.Failure) {
+                        _uiState.update {
+                            it.copy(
+                                faceScanVerifying = false,
+                                faceScanError = profileRes.message
+                            )
+                        }
+                        return@launch
+                    }
+                    val profile = (profileRes as ApiResult.Success).data
+                    if (!profile.hasAnyFaceSource) {
                         _uiState.update {
                             it.copy(
                                 faceScanVerifying = false,
@@ -908,10 +920,28 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     var refVec: List<Double>? = null
-                    if (profile != null && !profile.enrolledDescriptor && profile.referencePhotoUrl.isNotBlank()) {
+                    if (!profile.enrolledDescriptor && profile.referencePhotoUrl.isNotBlank()) {
                         val refBytes = repo.downloadPhotoBytes(profile.referencePhotoUrl)
-                        if (refBytes != null) {
-                            refVec = faceEngine.extractDescriptorFromJpegBytes(refBytes)
+                        if (refBytes == null) {
+                            _uiState.update {
+                                it.copy(
+                                    faceScanVerifying = false,
+                                    faceScanError = "Could not load your registered staff photo from server. Enroll your AI Face in Admin Attendance first."
+                                )
+                            }
+                            return@launch
+                        }
+                        when (val refRes = faceEngine.extractDescriptorDetailed(refBytes)) {
+                            is FaceExtractOutcome.Success -> refVec = refRes.descriptor
+                            is FaceExtractOutcome.Failure -> {
+                                _uiState.update {
+                                    it.copy(
+                                        faceScanVerifying = false,
+                                        faceScanError = "No clear face detected in your registered Staff Photo. Please ask School Admin to enroll your AI Face in Face Attendance."
+                                    )
+                                }
+                                return@launch
+                            }
                         }
                     }
 
@@ -930,7 +960,7 @@ class DriverViewModel(application: Application) : AndroidViewModel(application) 
                     if (req.student.photoUrl.isNotBlank()) {
                         val refBytes = repo.downloadPhotoBytes(req.student.photoUrl)
                         if (refBytes != null) {
-                            refVec = faceEngine.extractDescriptorFromJpegBytes(refBytes)
+                            refVec = (faceEngine.extractDescriptorDetailed(refBytes) as? FaceExtractOutcome.Success)?.descriptor
                         }
                     }
                     val snapUri = "data:image/jpeg;base64," + android.util.Base64.encodeToString(jpegBytes, android.util.Base64.NO_WRAP)

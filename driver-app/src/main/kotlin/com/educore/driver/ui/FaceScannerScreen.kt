@@ -78,7 +78,6 @@ import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Full-screen non-scrollable CameraX + ML Kit Face Verification Screen.
@@ -127,7 +126,22 @@ fun FaceScannerScreen(
     var stableFrames by remember { mutableIntStateOf(0) }
     var scanProgress by remember { mutableFloatStateOf(0f) }
     var submittedForVerify by remember { mutableStateOf(false) }
-    val latestBitmapRef = remember { AtomicReference<Bitmap?>(null) }
+    var localNotice by remember { mutableStateOf<String?>(null) }
+
+    val frameLock = remember { Any() }
+    var latestCapturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isDisposed by remember { mutableStateOf(false) }
+    val mainExecutor = remember { ContextCompat.getMainExecutor(context) }
+
+    val previewView = remember {
+        PreviewView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
 
     val animatedProgress by animateFloatAsState(
         targetValue = scanProgress,
@@ -147,30 +161,119 @@ fun FaceScannerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed = true
+            runCatching {
+                ProcessCameraProvider.getInstance(context).get().unbindAll()
+            }
             runCatching { detector.close() }
             runCatching { analyzerExecutor.shutdown() }
-            latestBitmapRef.getAndSet(null)?.recycle()
+            synchronized(frameLock) {
+                latestCapturedBitmap?.recycle()
+                latestCapturedBitmap = null
+            }
         }
+    }
+
+    // Bind CameraX ONLY when camera permission, hardware presence, or lens flips (NEVER inside AndroidView.update!)
+    LaunchedEffect(hasCameraPerm, hasHardwareCamera, useFrontCamera) {
+        if (!hasCameraPerm || !hasHardwareCamera) return@LaunchedEffect
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        cameraProviderFuture.addListener({
+            if (isDisposed) return@addListener
+            val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
+            val preview = Preview.Builder().build().also {
+                it.surfaceProvider = previewView.surfaceProvider
+            }
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+            analysis.setAnalyzer(analyzerExecutor) { imageProxy ->
+                val mediaImage = imageProxy.image
+                if (mediaImage != null && !submittedForVerify && !isServerVerifying && !isDisposed) {
+                    val rot = imageProxy.imageInfo.rotationDegrees
+                    val input = InputImage.fromMediaImage(mediaImage, rot)
+                    detector.process(input)
+                        .addOnSuccessListener { faces ->
+                            val validFace = faces.firstOrNull {
+                                it.boundingBox.width() > 45 && it.boundingBox.height() > 45
+                            }
+                            if (validFace != null) {
+                                val upright = runCatching {
+                                    val rawBmp = imageProxy.toBitmap()
+                                    rotateBitmap(rawBmp, rot.toFloat(), mirror = useFrontCamera)
+                                }.getOrNull()
+                                if (upright != null) {
+                                    synchronized(frameLock) {
+                                        if (!isDisposed) {
+                                            latestCapturedBitmap = upright
+                                        }
+                                    }
+                                    mainExecutor.execute {
+                                        if (!isDisposed) {
+                                            faceDetected = true
+                                            localNotice = null
+                                            stableFrames = (stableFrames + 1).coerceAtMost(4)
+                                            scanProgress = (stableFrames / 4f).coerceIn(0.25f, 1f)
+                                        }
+                                    }
+                                }
+                            } else {
+                                mainExecutor.execute {
+                                    if (!isDisposed) {
+                                        faceDetected = false
+                                        stableFrames = (stableFrames - 1).coerceAtLeast(0)
+                                        scanProgress = (stableFrames / 4f).coerceIn(0f, 1f)
+                                    }
+                                }
+                            }
+                        }
+                        .addOnCompleteListener { imageProxy.close() }
+                } else {
+                    imageProxy.close()
+                }
+            }
+            val selector = if (useFrontCamera) {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            } else {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            }
+            runCatching {
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+            }.onFailure {
+                runCatching {
+                    cameraProvider.unbindAll()
+                    cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                }
+            }
+        }, mainExecutor)
     }
 
     fun triggerCaptureSubmission() {
         if (submittedForVerify || isServerVerifying) return
-        val bmp = latestBitmapRef.get() ?: return
-        val jpeg = encodeBitmapToJpeg(bmp) ?: return
+        val jpeg = synchronized(frameLock) {
+            latestCapturedBitmap?.let { encodeBitmapToJpeg(it) }
+        }
+        if (jpeg == null || jpeg.isEmpty()) {
+            localNotice = "Capturing camera frame... keep face steady for 1 second."
+            return
+        }
+        localNotice = null
         submittedForVerify = true
         scanProgress = 1f
         onCaptureAndVerify(jpeg)
     }
 
-    // Automatically submit live capture once 5 stable face frames are seen (unless showing an error waiting for Retry)
-    LaunchedEffect(stableFrames, serverError, isServerVerifying) {
-        if (stableFrames >= 5 && !submittedForVerify && !isServerVerifying && serverError.isNullOrBlank()) {
+    // Automatically submit live capture once 4 stable face frames are seen (unless showing an error waiting for Retry)
+    LaunchedEffect(stableFrames, serverError, isServerVerifying, submittedForVerify) {
+        if (stableFrames >= 4 && !submittedForVerify && !isServerVerifying && serverError.isNullOrBlank()) {
             triggerCaptureSubmission()
         }
     }
 
     fun retryScan() {
         onClearError()
+        localNotice = null
         submittedForVerify = false
         stableFrames = 0
         scanProgress = 0f
@@ -296,74 +399,7 @@ fun FaceScannerScreen(
                     } else {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
-                            factory = { ctx ->
-                                PreviewView(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                    scaleType = PreviewView.ScaleType.FILL_CENTER
-                                }
-                            },
-                            update = { previewView ->
-                                val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-                                cameraProviderFuture.addListener({
-                                    val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
-                                    val preview = Preview.Builder().build().also {
-                                        it.surfaceProvider = previewView.surfaceProvider
-                                    }
-                                    val analysis = ImageAnalysis.Builder()
-                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                        .build()
-                                    analysis.setAnalyzer(analyzerExecutor) { imageProxy ->
-                                        val mediaImage = imageProxy.image
-                                        if (mediaImage != null && !submittedForVerify && !isServerVerifying) {
-                                            val rot = imageProxy.imageInfo.rotationDegrees
-                                            val input = InputImage.fromMediaImage(mediaImage, rot)
-                                            detector.process(input)
-                                                .addOnSuccessListener { faces ->
-                                                    val validFace = faces.firstOrNull {
-                                                        it.boundingBox.width() > 65 && it.boundingBox.height() > 65
-                                                    }
-                                                    if (validFace != null) {
-                                                        runCatching {
-                                                            val rawBmp = imageProxy.toBitmap()
-                                                            val upright = rotateBitmap(rawBmp, rot.toFloat(), mirror = useFrontCamera)
-                                                            if (upright !== rawBmp) rawBmp.recycle()
-                                                            val prev = latestBitmapRef.getAndSet(upright)
-                                                            if (prev != null && prev !== upright) prev.recycle()
-                                                        }
-                                                        faceDetected = true
-                                                        stableFrames = (stableFrames + 1).coerceAtMost(5)
-                                                        scanProgress = (stableFrames / 5f).coerceIn(0.2f, 1f)
-                                                    } else {
-                                                        faceDetected = false
-                                                        stableFrames = (stableFrames - 1).coerceAtLeast(0)
-                                                        scanProgress = (stableFrames / 5f).coerceIn(0f, 1f)
-                                                    }
-                                                }
-                                                .addOnCompleteListener { imageProxy.close() }
-                                        } else {
-                                            imageProxy.close()
-                                        }
-                                    }
-
-                                    val selector = if (useFrontCamera) {
-                                        CameraSelector.DEFAULT_FRONT_CAMERA
-                                    } else {
-                                        CameraSelector.DEFAULT_BACK_CAMERA
-                                    }
-                                    runCatching {
-                                        cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
-                                    }.onFailure {
-                                        runCatching {
-                                            cameraProvider.unbindAll()
-                                            cameraProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                                        }
-                                    }
-                                }, ContextCompat.getMainExecutor(context))
-                            }
+                            factory = { previewView }
                         )
                     }
                 }
@@ -415,6 +451,7 @@ fun FaceScannerScreen(
                             text = when {
                                 !hasCameraPerm -> "Tap button below to grant Camera permission"
                                 hasError -> serverError!!
+                                !localNotice.isNullOrBlank() -> localNotice!!
                                 isServerVerifying -> "Matching face with School ERP server..."
                                 faceDetected -> "Face Detected · Verifying (${(animatedProgress * 100).toInt()}%)"
                                 else -> "Align your face inside the circle"
